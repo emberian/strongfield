@@ -212,3 +212,65 @@ fn test_austad_2020_helium_atom_and_quintet_he2_at_b1() {
         fci_he2.energies_total[0]
     );
 }
+
+#[test]
+fn test_tellgren_2022_berry_screened_normal_modes_h2_b1() {
+    // Tellgren et al. (arXiv:2212.10246 / JCP 2023) Section IV.A:
+    // Singlet H2 at B_|| = 1.0 B0 (theta = 0 deg, R_e = 1.219 bohr, RHF / Lu-aug-cc-pVTZ spherical):
+    // - Exact magnetic-translational sum rule cancels the spurious 119.6 cm^-1 COM cyclotron mode
+    //   (leaving 3 translational zero modes).
+    // - Electronic + nuclear Lorentz-Berry curvature splits the degenerate ~1504 cm^-1 hindered-rotor
+    //   librations into ~1450 cm^-1 and ~1560 cm^-1, with stretch at ~5964 cm^-1!
+    use strongfield::scf::run_rhf;
+    use strongfield::vibrations::{
+        compute_scf_berry_curvature, numerical_hessian, solve_magnetic_qep,
+    };
+
+    let field = MagneticField::along_z(1.0);
+    let r_e = 1.219;
+    let h2 = vec![
+        Nucleus::new(1, [0.0, 0.0, -0.5 * r_e]),
+        Nucleus::new(1, [0.0, 0.0, 0.5 * r_e]),
+    ];
+    let opts = ScfOptions {
+        energy_tol: 1e-12,
+        density_tol: 1e-10,
+        ..ScfOptions::default()
+    };
+
+    let hess = numerical_hessian(&h2, 2e-3, |geom| {
+        let b = BasisSet::build(geom, "un-aug-cc-pvtz", &field, AngularBasis::Spherical)?;
+        let ints = compute_molecular_integrals(&b, geom, &field, 1e-14);
+        Ok(run_rhf(&ints, 2, &opts)?.energy_total)
+    })
+    .unwrap();
+
+    let omega_int = compute_scf_berry_curvature(
+        &h2,
+        "un-aug-cc-pvtz",
+        AngularBasis::Spherical,
+        &field,
+        1,
+        1,
+        1e-3,
+    )
+    .unwrap();
+
+    let modes = solve_magnetic_qep(&h2, &hess, &omega_int, &field, 2);
+    assert!(
+        modes.sum_rule_residual < 1e-3,
+        "Expected neutral sum-rule cancellation, got residual={:e}",
+        modes.sum_rule_residual
+    );
+    assert!(modes.imaginary_frequencies_cm1.is_empty());
+    assert_eq!(modes.real_frequencies_cm1.len(), 6);
+    // First 3 modes are translational zeros (< 5 cm^-1 numerical FD floor)
+    assert!(modes.real_frequencies_cm1[2] < 10.0, "Modes: {:?}", modes.real_frequencies_cm1);
+    let lib1 = modes.real_frequencies_cm1[3];
+    let lib2 = modes.real_frequencies_cm1[4];
+    let stretch = modes.real_frequencies_cm1[5];
+    assert!(
+        (lib1 - 1450.0).abs() < 15.0 && (lib2 - 1560.0).abs() < 15.0 && (stretch - 5964.0).abs() < 25.0,
+        "Tellgren 2022 H2 B=1 modes mismatch: got [{lib1:.1}, {lib2:.1}, {stretch:.1}] vs [1450, 1560, 5964]"
+    );
+}

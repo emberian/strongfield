@@ -186,6 +186,93 @@ impl ComplexDiis {
     }
 }
 
+/// Joint two-spin Complex Pulay DIIS accelerator for UHF, solving a single coupled weight vector
+/// $c_j$ over $\operatorname{Re}(\langle \mathbf{e}_i^\alpha, \mathbf{e}_j^\alpha \rangle + \langle \mathbf{e}_i^\beta, \mathbf{e}_j^\beta \rangle)$
+/// so the coupled $\mathbf{J}(\mathbf{P}^\alpha + \mathbf{P}^\beta)$ response stays synchronized.
+struct CoupledUhfDiis {
+    max_vecs: usize,
+    focks_a: VecDeque<DMatrix<Complex64>>,
+    focks_b: VecDeque<DMatrix<Complex64>>,
+    errs_a: VecDeque<DMatrix<Complex64>>,
+    errs_b: VecDeque<DMatrix<Complex64>>,
+}
+
+impl CoupledUhfDiis {
+    fn new(max_vecs: usize) -> Self {
+        Self {
+            max_vecs,
+            focks_a: VecDeque::with_capacity(max_vecs + 1),
+            focks_b: VecDeque::with_capacity(max_vecs + 1),
+            errs_a: VecDeque::with_capacity(max_vecs + 1),
+            errs_b: VecDeque::with_capacity(max_vecs + 1),
+        }
+    }
+
+    fn push_and_extrapolate(
+        &mut self,
+        fa: &DMatrix<Complex64>,
+        fb: &DMatrix<Complex64>,
+        ea: DMatrix<Complex64>,
+        eb: DMatrix<Complex64>,
+    ) -> (DMatrix<Complex64>, DMatrix<Complex64>, f64) {
+        let err_norm = (ea.iter().map(|z| z.norm_sqr()).sum::<f64>()
+            + eb.iter().map(|z| z.norm_sqr()).sum::<f64>())
+        .sqrt();
+        self.focks_a.push_back(fa.clone());
+        self.focks_b.push_back(fb.clone());
+        self.errs_a.push_back(ea);
+        self.errs_b.push_back(eb);
+        if self.focks_a.len() > self.max_vecs {
+            self.focks_a.pop_front();
+            self.focks_b.pop_front();
+            self.errs_a.pop_front();
+            self.errs_b.pop_front();
+        }
+        let m = self.focks_a.len();
+        if m < 2 || err_norm > 0.8 {
+            return (fa.clone(), fb.clone(), err_norm);
+        }
+
+        let mut b_mat = nalgebra::DMatrix::<f64>::zeros(m + 1, m + 1);
+        let mut rhs = nalgebra::DVector::<f64>::zeros(m + 1);
+        for i in 0..m {
+            for j in i..m {
+                let mut dot_re = 0.0;
+                for (x, y) in self.errs_a[i].iter().zip(self.errs_a[j].iter()) {
+                    dot_re += (x.conj() * (*y)).re;
+                }
+                for (x, y) in self.errs_b[i].iter().zip(self.errs_b[j].iter()) {
+                    dot_re += (x.conj() * (*y)).re;
+                }
+                b_mat[(i, j)] = dot_re;
+                b_mat[(j, i)] = dot_re;
+            }
+            b_mat[(i, m)] = -1.0;
+            b_mat[(m, i)] = -1.0;
+        }
+        rhs[m] = -1.0;
+
+        if let Some(sol) = b_mat.lu().solve(&rhs) {
+            let mut fa_ex = DMatrix::zeros(fa.nrows(), fa.ncols());
+            let mut fb_ex = DMatrix::zeros(fb.nrows(), fb.ncols());
+            for j in 0..m {
+                let cj = sol[j];
+                if !cj.is_finite() {
+                    return (fa.clone(), fb.clone(), err_norm);
+                }
+                let wc = Complex64::new(cj, 0.0);
+                fa_ex += &self.focks_a[j] * wc;
+                fb_ex += &self.focks_b[j] * wc;
+            }
+            let fa_h = (&fa_ex + fa_ex.adjoint()) * Complex64::new(0.5, 0.0);
+            let fb_h = (&fb_ex + fb_ex.adjoint()) * Complex64::new(0.5, 0.0);
+            (fa_h, fb_h, err_norm)
+        } else {
+            (fa.clone(), fb.clone(), err_norm)
+        }
+    }
+}
+
 /// Diagonalize Hermitian Fock matrix $\mathbf{F}$ in metric $\mathbf{S}$ via canonical orthogonalizer $\mathbf{X}$,
 /// returning `(eigenvalues_ascending, C_mo)`.
 fn solve_generalized_fock(
@@ -466,8 +553,7 @@ fn run_uhf_single(
     let zeeman_shift_beta = -0.25 * field.g_spin * b_mag;
     let e_spin_zeeman = 0.25 * field.g_spin * b_mag * ((n_alpha as f64) - (n_beta as f64));
 
-    let mut diis_a = ComplexDiis::new(8);
-    let mut diis_b = ComplexDiis::new(8);
+    let mut diis = CoupledUhfDiis::new(10);
     let mut eps_a = Vec::new();
     let mut eps_b = Vec::new();
     let mut c_a = DMatrix::zeros(ints.n_ao, x_orth.ncols());
@@ -497,15 +583,13 @@ fn run_uhf_single(
         let err_a_orth = x_orth.adjoint() * err_a_ao * x_orth;
         let err_b_orth = x_orth.adjoint() * err_b_ao * x_orth;
 
-        let (fa_eff, en_a) = if opts.use_diis && n_alpha > 0 {
-            diis_a.push_and_extrapolate(&fa, err_a_orth)
+        let (fa_eff, fb_eff, err_norm) = if opts.use_diis && iter > 3 {
+            diis.push_and_extrapolate(&fa, &fb, err_a_orth, err_b_orth)
         } else {
-            (fa.clone(), 0.0)
-        };
-        let (fb_eff, en_b) = if opts.use_diis && n_beta > 0 {
-            diis_b.push_and_extrapolate(&fb, err_b_orth)
-        } else {
-            (fb.clone(), 0.0)
+            let en = (err_a_orth.iter().map(|z| z.norm_sqr()).sum::<f64>()
+                + err_b_orth.iter().map(|z| z.norm_sqr()).sum::<f64>())
+            .sqrt();
+            (fa.clone(), fb.clone(), en)
         };
 
         let (na_eps, na_c) = solve_generalized_fock(&fa_eff, x_orth);
@@ -525,7 +609,7 @@ fn run_uhf_single(
         if iter > 1
             && (e_elec - e_prev).abs() < opts.energy_tol
             && dp < opts.density_tol
-            && (en_a + en_b) < opts.density_tol * 20.0
+            && err_norm < opts.density_tol * 20.0
         {
             p_a = new_pa;
             p_b = new_pb;
@@ -533,9 +617,15 @@ fn run_uhf_single(
             break;
         }
 
-        let w = if iter <= 5 { opts.damping.max(0.2) } else { opts.damping * 0.5 };
-        p_a = &new_pa * Complex64::new(1.0 - w, 0.0) + &p_a * Complex64::new(w, 0.0);
-        p_b = &new_pb * Complex64::new(1.0 - w, 0.0) + &p_b * Complex64::new(w, 0.0);
+        // Only damp during pre-DIIS warmup (iter <= 3); post-DIIS density damping breaks DIIS linearity!
+        if iter <= 3 && opts.damping > 0.0 {
+            let w = opts.damping;
+            p_a = &new_pa * Complex64::new(1.0 - w, 0.0) + &p_a * Complex64::new(w, 0.0);
+            p_b = &new_pb * Complex64::new(1.0 - w, 0.0) + &p_b * Complex64::new(w, 0.0);
+        } else {
+            p_a = new_pa;
+            p_b = new_pb;
+        }
         e_prev = e_elec;
     }
 
@@ -682,8 +772,12 @@ pub fn run_ghf(
             converged = true;
             break;
         }
-        let w = if iter <= 5 { opts.damping.max(0.2) } else { opts.damping * 0.5 };
-        p2 = &new_p * Complex64::new(1.0 - w, 0.0) + &p2 * Complex64::new(w, 0.0);
+        if iter <= 3 && opts.damping > 0.0 {
+            let w = opts.damping;
+            p2 = &new_p * Complex64::new(1.0 - w, 0.0) + &p2 * Complex64::new(w, 0.0);
+        } else {
+            p2 = new_p;
+        }
         e_prev = e_elec;
     }
 

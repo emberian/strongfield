@@ -6,7 +6,7 @@ use crate::landau::{GL16_W, GL16_X};
 use nalgebra::{DMatrix, DVector};
 use num_complex::Complex64 as C;
 use rayon::prelude::*;
-use rustfft::{Fft, FftPlanner};
+use rustfft::{algorithm::Radix4, Fft, FftDirection};
 use serde::{Deserialize, Serialize};
 use std::{f64::consts::PI, sync::Arc};
 
@@ -265,7 +265,7 @@ impl OneBody {
             })
             .collect();
         let grid = (4 * nz + 1).next_power_of_two();
-        let fft = FftPlanner::new().plan_fft_forward(grid);
+        let fft: Arc<dyn Fft<f64>> = Arc::new(Radix4::new(grid, FftDirection::Forward));
         let potentials = pairs
             .par_iter()
             .map(|r| {
@@ -728,7 +728,7 @@ impl Interaction {
         let rule = basis.quadrature(radius.unwrap_or(0.));
         let nk = rule.len();
         let grid = (4 * nz + 1).next_power_of_two();
-        let fft = FftPlanner::new().plan_fft_forward(grid);
+        let fft: Arc<dyn Fft<f64>> = Arc::new(Radix4::new(grid, FftDirection::Forward));
         // Values are sqrt(L) times the normalized longitudinal wavefunctions.
         let samples: Vec<Vec<Vec<f64>>> = orbitals
             .iter()

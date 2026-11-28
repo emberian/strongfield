@@ -1,0 +1,87 @@
+# Electronic structure in a Landau and sine basis
+
+All energies use clamped point nuclei, Hartree atomic units, a uniform field along $+z$, and electron spin $g=2$. The field parameter $b=B/B_0$ gives the magnetic length $\ell=b^{-1/2}$. Molecular energies include internuclear repulsion. A spin-down electron at rest at the bottom of the lowest Landau band has zero total energy. The nonrelativistic model can be evaluated at $10^4 B_0$.
+
+## Transverse states and matrix elements
+
+With $t=\rho^2/(2\ell^2)$, the phase convention in the code is
+
+$$
+\Phi_{nm}=\frac{(-1)^n}{\sqrt{2\pi}\ell}
+\sqrt{\frac{n!}{(n+|m|)!}}\,t^{|m|/2} L_n^{|m|}(t)e^{-t/2}e^{im\phi}.
+$$
+
+The two circular oscillator occupation numbers are $u=n+\max(m,0)$ and $v=n+\max(-m,0)$. The orbital kinetic energy is $b(u+1/2)$. A positive $m$ channel with $n=0$ therefore has a cyclotron excitation. The rectangular cutoff in $(n,m)$ includes every channel in the specified range.
+
+The plane wave is a product of oscillator displacements. Write $x=k^2\ell^2/2$, $l=\min(i,j)$, $h=|i-j|$, and
+
+$$
+D_{ij}(x)=e^{-x/2}x^{h/2}\sqrt{l!/(l+h)!}\,L_l^h(x).
+$$
+
+For $a=(u,v)$, $c=(s,t)$, $d=m_c-m_a$, the real Hankel amplitude and complex form factor are
+
+$$
+I_{ac}=(-1)^{(|u-s|+|v-t|-|d|)/2}D_{us}D_{vt},
+\qquad F_{ac}(\mathbf k)=i^{|d|}e^{id\phi_k}I_{ac}.
+$$
+
+The normalized Laguerre recurrence carries the Gaussian weight and factorial ratio throughout. For a nucleus with charge $Z_A$, height $z_A$, radius $R_A$, and azimuth $\phi_A$, angular integration in the two-dimensional Fourier representation of $1/r$ gives
+
+$$
+V^A_{ac}(z)=-Z_A e^{id\phi_A}\int_0^\infty dk\,
+ I_{ac}(k)J_{|d|}(k R_A)e^{-k|z-z_A|}.
+$$
+
+The Fourier transform $2\pi e^{-k|z|}/k$ cancels the radial Jacobian. In the electron–electron integral the second plane wave has momentum $-\mathbf k$. The angular integral enforces $m_a-m_c=m_f-m_e$ in $(ac|ef)$, and the two powers of $i$ then cancel. The remaining kernel is $\int dk\,I_{ac}I_{ef}e^{-k|z-z'|}$. This retains the dipole and every higher transfer supported by the orbital space. Composite 16-point Gauss–Legendre quadrature resolves the small-$k$ box scale, the oscillator turning region, and the off-axis Bessel oscillations.
+
+## Longitudinal representation and open-boundary convolution
+
+Put $x=z+L/2$ in $[0,L]$ and use $u_j(x)=\sqrt{2/L}\sin(j\pi x/L)$, $1\le j\le N_z$. The free Hamiltonian has one diagonal entry per primitive state, $b(u+1/2)+(j\pi/L)^2/2$. For $p_s=s\pi/L$ and $X=z_A+L/2$, the nuclear cosine moment is
+
+$$
+C_s(k,X)=\frac{k[2\cos(p_s X)-e^{-kX}-(-1)^s e^{-k(L-X)}]}
+                     {L(k^2+p_s^2)}.
+$$
+
+The product of two sines gives $C_{|i-j|}-C_{i+j}$. This integration handles a nuclear cusp at any $X$. The one-electron Davidson solver applies the nuclear blocks by odd FFT extension, with transform length greater than $4N_z$ to avoid aliasing. Energy residuals are in Hartree.
+
+A longitudinal transition density is a finite cosine series $L^{-1}\sum_s d_s\cos(p_s x)$ through $s=2N_z$. FFTs recover its coefficients from the product on the dealiased grid. The isolated-box exponential convolution, projected onto two such series, has matrix
+
+$$
+G_{st}=\delta_{st}\frac{2k w_s}{L(k^2+p_s^2)}
+ -\frac{[1+(-1)^{s+t}][1-(-1)^s e^{-kL}]k^2}
+ {L^2(k^2+p_s^2)(k^2+p_t^2)},\qquad
+ w_0=1,\quad w_{s>0}=1/2 .
+$$
+
+To derive the endpoint term, integrate $e^{-k|x-y|}\cos(p_t y)$ over $y$. The result is $k[2\cos(p_t x)-e^{-kx}-(-1)^t e^{-k(L-x)}]/(k^2+p_t^2)$. A second cosine projection gives the expression above. At each quadrature point the first term is diagonal, and the endpoint correction has rank one per parity. Thus a longitudinal convolution takes $O(N_z\log N_z)$ including transforms. Preparing many orbital-pair integrals still takes a Gram matrix product in each angular and parity sector.
+
+## Correlation, spin and geometry
+
+For many-electron work, the longitudinal and radial functions within each signed $m$ and reflection parity can be contracted using Coulomb Sturmians. The reference attraction is the molecular potential projected into that sector. Diagonalize $(T-E_*)^{-1/2} V (T-E_*)^{-1/2}$, with $E_*=b/2-E_{\rm bind}$, map the retained vectors back with $(T-E_*)^{-1/2}$, then orthonormalize them in the ordinary norm. $E_{\rm bind}$ sets an energy scale for compression. The primitive space contains no fitted exponents. Increasing the retained rank to the sector dimension recovers the primitive space. For perpendicular dimers the angular components of the molecular gerade and ungerade one-electron solutions enrich the contraction.
+
+Two-electron CI uses all normalized symmetric or antisymmetric orbital pairs in the specified sector. Parallel ${}^1\Sigma_g^+$ and ${}^3\Sigma_u^+$ use $M=0$ and opposite inversion parities. The lowest spin-polarized state in an unrestricted angular space can have another $M$. Perpendicular $A_g$ and $B_u$ use even $z$ reflection and the corresponding inversion parity. The triplet includes the spin energy $-b$. London comparisons use the same symmetry projectors, internuclear separations and Cartesian uncontracted augmented basis as the perpendicular regression.
+
+The many-electron surface uses unrestricted HF. Both the direct and exchange matrices contract the complete complex density in angular-transfer blocks. A fixed orbital space across a geometry series makes the stationary HF gradient a Hellmann–Feynman contraction with the derivative of the nuclear potential plus the derivative of nuclear repulsion. Relative trimer coordinates fix the nuclear center of charge and one azimuth. An off-axis stationary trimer has five internal coordinates. The saddle calculation tests the full reduced Hessian and follows both signs of its unstable mode to identify the endpoint isomers. Scission uses independently optimized fragments at infinite separation.
+
+## Reference conventions
+
+* Atomic $1s_0$ reference values are spin-down energies relative to the free-electron threshold. For the excited $2p_{-1}$ state, Liu et al. remove the linear orbital Zeeman term in their tabulated eigenvalue. Subtract $b/2$ for orbital angular momentum and $b/2$ for spin to compare Table 2 with a spin-down energy. [Kravchenko, Liberman & Johansson, Phys. Rev. A 54, 287 (1996)](https://doi.org/10.1103/PhysRevA.54.287) · [Liu et al., Tables 1–2](https://doi.org/10.1007/s11467-006-0045-5)
+* The ion calculations use the authors' tabulated equilibrium separation for each tilt. Their positive binding energy in Ry converts to the spin-down Born–Oppenheimer energy as $-E_b/2$ in Hartree. The $100 B_0$ perpendicular stationary molecule can lie above the separated H + p threshold. [López Vieyra & Turbiner, Tables I–III](https://arxiv.org/pdf/astro-ph/0212463)
+* The independent $10^{12}$ G hydrogen check uses $161$ eV from Lai's Table I. HelFEM's diatomic data compare axial HF states, with geometry, correlation level and angular symmetry specific to that study. Their reported Gaussian errors for H₂ at $10 B_0$ reach hundreds of kcal/mol for the triplet. The thousand-kcal/mol scale in that paper applies to heavier species. [Lai, Table I](https://doi.org/10.1103/RevModPhys.73.629) · [Lehtola, Dimitrova & Sundholm, Fig. 2 and Table 1](https://arxiv.org/pdf/1812.06274)
+* The perpendicular London comparators are $D_e=4.554\,\mathrm{m}E_h$ at $b=1,R=2.578\,a_0$ and about $38$ kJ/mol at $b=2.25,R=92$ pm. The dissociation threshold for the spin-down triplet is two spin-down H atoms. [Furness et al., Table III](https://arxiv.org/pdf/1505.07989) · [Lange et al., Science 337, 327 (2012)](https://doi.org/10.1126/science.1219703)
+
+The optional spin-down Kohn–Sham solver integrates the Medin–Lai local functional over the full density in cylindrical coordinates. It resolves the meridional plane with radial Gauss–Legendre and longitudinal midpoint quadratures and evaluates the azimuthal harmonics explicitly. The grid refinement parameter scales all three directions. Hermite interpolation of the exchange-correlation energy per electron in $\log n$ supplies a consistent density derivative. Higher radial channels enter the orbitals and Hartree potential while the local functional retains its lowest-Landau-level uniform-gas assumption. For $t\ge 10^{-4}$ the exchange integral uses the published integrand $\arctan(1/x)-(x/2)\log(1+x^{-2})$. [Medin & Lai, Eqs. 22–27](https://arxiv.org/pdf/astro-ph/0607166)
+
+## Reproduction
+
+On the designated build host, set the target directory to the worktree's target directory. The ignored test runs the same calculation as the study binary.
+
+~~~sh
+export CARGO_TARGET_DIR="$PWD/target" SWARM_MEM_MAX=16G
+swarm-build cargo test --release --lib landau_full::
+swarm-build cargo test --release --bin landau_bridge calculate -- --exact --ignored --nocapture
+~~~
+
+The study checkpoints completed cases under `target/landau-bridge`. Set `LANDAU_CASE` to a case prefix to run a subset, or to `collect` to assemble completed cases into `results/landau_bridge_and_swap.json`. Field and angle are explicit in each result. The gap cuts include the spin-down $M=-1$ triplet at the parallel separations in Detmer et al. [Detmer, Schmelcher & Cederbaum, Table IV](https://arxiv.org/pdf/physics/9711003)

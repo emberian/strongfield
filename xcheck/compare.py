@@ -86,8 +86,7 @@ def main(rdir):
 
     table(
         "2. Finite field parallel to the molecule, gauge origin on the axis",
-        "Reference: PySCF integrals; `nosym` = real Hamiltonian in L_z-adapted orbitals + `fci.direct_nosym`, "
-        "`generic` = complex Hermitian Hamiltonian in real AOs + the determinant FCI in `pyscf_points.py`. "
+        "Reference: PySCF integrals; solvers `nosym`, `generic`, `fq2`, `fq3` as described in `xcheck/README.md`. "
         "H2s = (n_alpha, n_beta) = (1,1), H2t = (0,2), H3 = (1,2), H = (0,1). Spin Zeeman +|B| M_s on both sides.",
         [p for p in py if p["tag"].startswith("par.")],
     )
@@ -95,7 +94,7 @@ def main(rdir):
         "2b. Same parallel cases displaced by (0.7, -0.4, 0.3) from the gauge origin (London phases active)",
         "strongfield with London orbitals off the gauge origin against the on-axis PySCF value: "
         "equal only if the London-phase integrals are right (gauge-origin invariance).",
-        [p for p in py if p["tag"].startswith("par.") and p["method"] == "nosym"],
+        [p for p in py if p["tag"].startswith("par.") and p["method"] in ("fq2", "fq3")],
         tagmap=lambda t: t.replace("par.", "parshift."),
     )
     table(
@@ -112,16 +111,29 @@ def main(rdir):
 
     if hf:
         out.append("## 3b. Complete-basis-limit references from HelFEM (finite elements) vs strongfield un-aug-cc-pVTZ\n")
-        out.append("`basis error` = strongfield - HelFEM (must be >= 0 for a variational method in a finite basis).\n")
-        out.append("| case | HelFEM (program) | strongfield un-aug-cc-pVTZ | basis error / Eh | basis error / mEh |")
-        out.append("|---|---|---|---|---|")
+        out.append("HelFEM is run at two sizes per case; `HelFEM spread` is the difference between them and bounds how well")
+        out.append("the reference itself is converged. The lower (variationally better) value is used as the reference.")
+        out.append("`basis error` = strongfield - HelFEM, which must be >= 0 for a variational method in a finite basis.\n")
+        out.append("| case | HelFEM | HelFEM size | HelFEM spread | strongfield un-aug-cc-pVTZ | basis error / mEh |")
+        out.append("|---|---|---|---|---|---|")
+        tags = []
         for h in hf:
-            for sm in ["FCI", "RHF"]:
-                s = sfk.get((h["tag"], "un-aug-cc-pvtz", sm))
+            if h["tag"] not in tags:
+                tags.append(h["tag"])
+        for tag in tags:
+            runs = [h for h in hf if h["tag"] == tag and h["E"] == h["E"]]
+            if not runs:
+                continue
+            best = min(runs, key=lambda h: h["E"])
+            spread = max(h["E"] for h in runs) - best["E"]
+            for sm, kind in (("FCI", "exact, one electron"), ("RHF", "HF limit")):
+                s = sfk.get((tag, "un-aug-cc-pvtz", sm))
                 if s is None:
                     continue
-                d = s["E"] - h["E"]
-                out.append(f"| {h['tag']} ({'exact 1e' if sm == 'FCI' else 'HF limit'}) | {h['E']:.8f} ({h.get('program', '')}) | {s['E']:.8f} | {d:+.2e} | {d * 1e3:+.3f} |")
+                d = s["E"] - best["E"]
+                neg = " `<<< negative`" if d < -1e-7 else ""
+                out.append(f"| {tag} ({kind}) | {best['E']:.10f} | {best.get('program', '')} {best.get('size', '')} | "
+                           f"{spread:.1e} | {s['E']:.10f} | {d * 1e3:+.4f}{neg} |")
         out.append("")
 
     out.append("## Disagreements larger than 1e-7 Eh\n")

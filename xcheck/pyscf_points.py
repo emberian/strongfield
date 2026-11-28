@@ -9,6 +9,8 @@ Three independent solution paths are used on the PySCF side:
            is REAL but has only (pq|rs) = (rs|pq) symmetry, and solved with `fci.direct_nosym`.
   generic  any field direction, common gauge origin: complex Hermitian Hamiltonian in real
            Gaussians, solved with the small determinant FCI in this file (dense or Lanczos).
+  fq2      two electrons, any field: dense diagonalisation of the first-quantised Hamiltonian on
+           C[a, b] (singlet sector (1,1): all n^2 products; triplet (0,2): antisymmetric pairs).
   fq3      (n_alpha, n_beta) = (1, 2) only, any field: first-quantised three-electron Hamiltonian
            on the tensor C[q, a, b] (alpha orbital q, beta pair a, b, antisymmetric in a, b), in
            RHF orbitals of the two-electron cation, Davidson. Cost n^5 per Hamiltonian product, so
@@ -22,7 +24,7 @@ The finite-field one-electron Hamiltonian (electron charge -1, atomic units, gau
 and the spin-Zeeman energy  + |B| * M_s  (g = 2 exactly) is added as a constant, which is the
 convention of strongfield's  0.25 * g_spin * |B| * (n_alpha - n_beta)  with g_spin = 2.
 
-Usage:  python pyscf_points.py [group,group,...]     groups: selftest z0 par perpcgo cbs
+Usage:  python pyscf_points.py [group,group,...] [basis,basis,...]     groups: selftest z0 par perpcgo cbs
 Prints one `PY tag=... basis=... method=... E=...` line per case.
 """
 import itertools
@@ -259,7 +261,7 @@ class GenericFCI:
                 hmat[:, i] = self.sigma(unit)
                 unit[i] = 0.0
             herm = np.abs(hmat - hmat.conj().T).max()
-            assert herm < 1e-9, herm
+            assert herm < 1e-7, herm  # MO-transformation rounding, ~1e-9 in the uncontracted basis
             w = sla.eigvalsh(0.5 * (hmat + hmat.conj().T))
             return w[:nroots], "dense"
         op = spla.LinearOperator((self.ndet, self.ndet), matvec=self.sigma, dtype=complex)
@@ -354,6 +356,31 @@ def solve_generic(mol, nelec, bvec, origin=(0, 0, 0), nroots=3):
     return w + mol.energy_nuc() + zee, how
 
 
+def solve_fq2(mol, nelec, bvec, origin=(0, 0, 0), nroots=3):
+    """Two electrons, dense. (1,1): alpha in a, beta in b; (0,2): antisymmetric beta pairs."""
+    assert nelec in ((1, 1), (0, 2))
+    n = mol.nao
+    s = mol.intor("int1e_ovlp")
+    h = hcore_field(mol, bvec, origin)
+    _, c = sla.eigh(h, s)
+    h1 = c.conj().T @ h @ c
+    g = mo_eri(mol, c)  # (pq|rs)
+    eye = np.eye(n)
+    hm = g.transpose(0, 2, 1, 3).copy()  # [a, b, c, d] = (ac|bd)
+    hm += np.einsum("ac,bd->abcd", h1, eye) + np.einsum("ac,bd->abcd", eye, h1)
+    hm = hm.reshape(n * n, n * n)
+    if nelec == (0, 2):
+        ia, ib = np.triu_indices(n, 1)
+        t = np.zeros((n * n, len(ia)))
+        t[ia * n + ib, np.arange(len(ia))] = 1 / np.sqrt(2)
+        t[ib * n + ia, np.arange(len(ia))] = -1 / np.sqrt(2)
+        hm = t.T @ hm @ t
+    herm = np.abs(hm - hm.conj().T).max()  # rounding of the MO transformation; ~1e-9 in the uncontracted basis
+    assert herm < 1e-7, herm
+    w = sla.eigvalsh(0.5 * (hm + hm.conj().T), subset_by_index=[0, min(nroots, hm.shape[0]) - 1])
+    return w + mol.energy_nuc() + np.linalg.norm(bvec) * 0.5 * (nelec[0] - nelec[1]), herm
+
+
 def solve_fq3(mol, bvec, origin=(0, 0, 0), nroots=1):
     """Three electrons, one alpha and two beta, complex Hermitian Hamiltonian, any field."""
     nelec = (1, 2)
@@ -399,7 +426,9 @@ def solve_fq3(mol, bvec, origin=(0, 0, 0), nroots=1):
         t = np.zeros((n, n, n), complex)
         q, a, b = np.unravel_index(order[2 * k], (n, n, n))
         t[q, a, b] = 1.0
-        t += 1e-3 * (RNG.standard_normal((n, n, n)) + 1j * RNG.standard_normal((n, n, n)))  # every symmetry
+        # small component in every symmetry sector, damped for high-energy configurations
+        noise = RNG.standard_normal((n, n, n)) + 1j * RNG.standard_normal((n, n, n))
+        t += 1e-3 / np.sqrt(n ** 3) * noise / (1.0 + np.maximum(diag - diag.ravel()[order[0]], 0.0))
         t = antisym(t)
         x0.append((t / np.linalg.norm(t)).ravel())
     dflat = diag.ravel()
@@ -448,6 +477,12 @@ def group_selftest():
         e2 = solve_generic(mol, nelec, (0, 0, 0))[0][0]
         print(f"PYCHECK generic_vs_spin1 nelec={nelec} spin1={e1:.10f} generic={e2:.10f} diff={e2 - e1:+.2e}", flush=True)
         assert abs(e1 - e2) < 1e-8
+    for nelec in [(1, 1), (0, 2)]:
+        mol = make_mol(chain_x([-0.7, 0.7]), "aug-cc-pvdz", nelec)
+        e1 = solve_generic(mol, nelec, (0.3, -0.2, 0.4), (0.5, 0.25, -0.3))[0]
+        e2, _ = solve_fq2(mol, nelec, (0.3, -0.2, 0.4), (0.5, 0.25, -0.3))
+        print(f"PYCHECK fq2_vs_generic nelec={nelec} tilted field, 3 roots max diff={np.abs(e1 - e2).max():.2e}", flush=True)
+        assert np.abs(e1 - e2).max() < 1e-8
     mol = make_mol(chain_x([-1.757, 0, 1.757]), "cc-pvdz", (1, 2))
     e1 = solve_generic(mol, (1, 2), (0, 0, 0.5))[0][0]
     e2, conv = solve_fq3(mol, (0, 0, 0.5))
@@ -455,8 +490,11 @@ def group_selftest():
     assert abs(e1 - e2[0]) < 1e-8
 
 
+BASES = ["cc-pvdz", "aug-cc-pvdz", "cc-pvtz", "un-aug-cc-pvtz"]
+
+
 def group_z0():
-    for basis in ["cc-pvdz", "aug-cc-pvdz", "cc-pvtz", "un-aug-cc-pvtz"]:
+    for basis in BASES:
         cases = [("z0.H", chain_z([0.0]), (0, 1)), ("z0.H2_1.400", chain_z([-R_H2 / 2, R_H2 / 2]), (1, 1))]
         for r in (1.700, 1.757, 1.800):
             cases.append((f"z0.H3_{r:.3f}", chain_z([-r, 0.0, r]), (1, 2)))
@@ -474,8 +512,7 @@ def group_z0():
 
 
 def group_par():
-    for basis in ["cc-pvdz", "aug-cc-pvdz", "cc-pvtz", "un-aug-cc-pvtz"]:
-        big = basis == "un-aug-cc-pvtz"
+    for basis in BASES:
         cases = []
         for b in (0.5, 1.0):
             cases.append((f"par.H.B{b:.2f}", chain_z([0.0]), (0, 1), b, 3))
@@ -485,17 +522,22 @@ def group_par():
             cases.append((f"par.H3.B{b:.2f}", chain_z([-1.757, 0.0, 1.757]), (1, 2), b, 3))
         for tag, atoms, nelec, b, nroots in cases:
             mol = make_mol(atoms, basis, nelec)
+            ndet = fci.cistring.num_strings(mol.nao, nelec[0]) * fci.cistring.num_strings(mol.nao, nelec[1])
             if nelec == (1, 2):
                 t0 = time.time()
-                e, conv = solve_fq3(mol, (0, 0, b))
+                e, conv = solve_fq3(mol, (0, 0, b), nroots=nroots)
                 emit(tag, basis, "fq3", mol, e[0], e, f"info={conv} wall_s={time.time() - t0:.1f}")
-                if big:
-                    continue
-            t0 = time.time()
-            e, info = solve_nosym(mol, nelec, b, nroots)
-            emit(tag, basis, "nosym", mol, e[0], e, f"info={info} wall_s={time.time() - t0:.1f}")
-            ndet = fci.cistring.num_strings(mol.nao, nelec[0]) * fci.cistring.num_strings(mol.nao, nelec[1])
-            if ndet <= 10000 and not big or sum(nelec) <= 2 and ndet <= 2600:
+            if sum(nelec) == 2:
+                t0 = time.time()
+                e, herm = solve_fq2(mol, nelec, (0, 0, b), nroots=nroots)
+                emit(tag, basis, "fq2", mol, e[0], e, f"info=dense,herm_defect={herm:.1e} wall_s={time.time() - t0:.1f}")
+            # direct_nosym: dense n^4 x n_det intermediates (minutes beyond 1e4 determinants), and in
+            # the uncontracted basis it did not converge 3 roots from random vectors within 8 minutes
+            if ndet <= 10000 and basis != "un-aug-cc-pvtz":
+                t0 = time.time()
+                e, info = solve_nosym(mol, nelec, b, nroots)
+                emit(tag, basis, "nosym", mol, e[0], e, f"info={info[1] if sum(nelec) > 1 else '1e'} wall_s={time.time() - t0:.1f}")
+            if ndet <= 1600:  # dense build of the generic solver
                 t0 = time.time()
                 e, how = solve_generic(mol, nelec, (0, 0, b), nroots=nroots)
                 emit(tag, basis, "generic", mol, e[0], e, f"info={how} wall_s={time.time() - t0:.1f}")
@@ -513,9 +555,15 @@ def group_perpcgo():
         cases.append(("perpcgo.H2t.tilted", tilt, (0, 2), (0.3, -0.2, 0.4), (0.5, 0.25, -0.3)))
         for tag, atoms, nelec, bvec, origin in cases:
             mol = make_mol(atoms, basis, nelec)
-            t0 = time.time()
-            e, how = solve_generic(mol, nelec, bvec, origin, nroots=3)
-            emit(tag, basis, "generic", mol, e[0], e, f"info={how} wall_s={time.time() - t0:.1f}")
+            ndet = fci.cistring.num_strings(mol.nao, nelec[0]) * fci.cistring.num_strings(mol.nao, nelec[1])
+            if nelec == (1, 2):
+                t0 = time.time()
+                e, conv = solve_fq3(mol, bvec, origin, nroots=3)
+                emit(tag, basis, "fq3", mol, e[0], e, f"info={conv} wall_s={time.time() - t0:.1f}")
+            if ndet <= 1600:  # dense build of the generic solver
+                t0 = time.time()
+                e, how = solve_generic(mol, nelec, bvec, origin, nroots=3)
+                emit(tag, basis, "generic", mol, e[0], e, f"info={how} wall_s={time.time() - t0:.1f}")
 
 
 def group_cbs():
@@ -543,5 +591,7 @@ if __name__ == "__main__":
     print(f"PYINFO pyscf={pyscf.__version__} numpy={np.__version__} scipy={scipy.__version__}", flush=True)
     groups = sys.argv[1].split(",") if len(sys.argv) > 1 else ["selftest", "z0", "par", "perpcgo", "cbs"]
     table = {"selftest": group_selftest, "z0": group_z0, "par": group_par, "perpcgo": group_perpcgo, "cbs": group_cbs}
+    if len(sys.argv) > 2:  # restrict the z0 / par groups to these basis sets
+        BASES[:] = sys.argv[2].split(",")
     for gname in groups:
         table[gname]()

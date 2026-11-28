@@ -1,0 +1,141 @@
+PYINFO pyscf=2.15.1 numpy=2.5.5 scipy=1.18.1
+PYCHECK rr_origin_shift_err=4.44e-16 L_origin_shift_err=4.44e-16 Lz(px+ipy)=+1.000000000000
+PYCHECK generic_vs_spin1 nelec=(1, 1) spin1=-1.1633987320 generic=-1.1633987320 diff=+8.88e-15
+PYCHECK generic_vs_spin1 nelec=(1, 2) spin1=-1.6465107228 generic=-1.6465107228 diff=-2.04e-14
+PYCHECK fq2_vs_generic nelec=(1, 1) tilted field, 3 roots max diff=1.13e-14
+PYCHECK fq2_vs_generic nelec=(0, 2) tilted field, 3 roots max diff=9.99e-15
+PYCHECK fq3_vs_generic perp B=0.5 generic=-1.6776975978 fq3=-1.6776975978 diff=-4.00e-14 conv=True
+PY tag=perpcgo.H2s.B0.50 basis=cc-pvdz method=generic n_ao=10 E=-1.0618238117 roots=-1.0618238117,-0.6273825360,-0.4317020659 info=dense wall_s=0.1
+PY tag=perpcgo.H2t.B0.50 basis=cc-pvdz method=generic n_ao=10 E=-1.1273825360 roots=-1.1273825360,-0.7943845553,-0.4949136145 info=dense wall_s=0.1
+PY tag=perpcgo.H3.B0.50 basis=cc-pvdz method=fq3 n_ao=15 E=-1.6776975978 roots=-1.6776975978,-1.4142844580,-1.1673730280 info=True wall_s=0.2
+PY tag=perpcgo.H3.B0.50 basis=cc-pvdz method=generic n_ao=15 E=-1.6776975978 roots=-1.6776975978,-1.4142844580,-1.1673730280 info=dense wall_s=14.7
+PY tag=perpcgo.H2s.B1.00 basis=cc-pvdz method=generic n_ao=10 E=-0.8107557526 roots=-0.8107557526,-0.4394267075,-0.1536106564 info=dense wall_s=0.1
+PY tag=perpcgo.H2t.B1.00 basis=cc-pvdz method=generic n_ao=10 E=-1.4394267075 roots=-1.4394267075,-0.6311168683,-0.6134452977 info=dense wall_s=0.1
+PY tag=perpcgo.H3.B1.00 basis=cc-pvdz method=fq3 n_ao=15 E=-1.4507466739 roots=-1.4507466739,-1.2552846289,-1.0719553822 info=True wall_s=0.5
+PY tag=perpcgo.H3.B1.00 basis=cc-pvdz method=generic n_ao=15 E=-1.4507466739 roots=-1.4507466739,-1.2552846289,-1.0719553822 info=dense wall_s=13.6
+PY tag=perpcgo.H2s.tilted basis=cc-pvdz method=generic n_ao=10 E=-1.0498230538 roots=-1.0498230538,-0.5945068865,-0.4122147758 info=dense wall_s=0.0
+PY tag=perpcgo.H2t.tilted basis=cc-pvdz method=generic n_ao=10 E=-1.1330233672 roots=-1.1330233672,-0.7953002863,-0.5385638676 info=dense wall_s=0.0
+PY tag=perpcgo.H2s.B0.50 basis=aug-cc-pvdz method=generic n_ao=18 E=-1.0643114190 roots=-1.0643114190,-0.7466993645,-0.6148404494 info=dense wall_s=1.1
+PY tag=perpcgo.H2t.B0.50 basis=aug-cc-pvdz method=generic n_ao=18 E=-1.2466993645 roots=-1.2466993645,-0.9958826667,-0.9415538689 info=dense wall_s=0.2
+PY tag=perpcgo.H3.B0.50 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.7441216887 roots=-1.7441216887,-1.5525611913,-1.3889840448 info=True wall_s=1.0
+PY tag=perpcgo.H2s.B1.00 basis=aug-cc-pvdz method=generic n_ao=18 E=-0.8148350676 roots=-0.8148350676,-0.5177764926,-0.2913993127 info=dense wall_s=1.2
+PY tag=perpcgo.H2t.B1.00 basis=aug-cc-pvdz method=generic n_ao=18 E=-1.5177764926 roots=-1.5177764926,-1.0834182233,-1.0174757104 info=dense wall_s=0.1
+PY tag=perpcgo.H3.B1.00 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.5062666430 roots=-1.5062666430,-1.3532383198,-1.1871733142 info=True wall_s=1.0
+PY tag=perpcgo.H2s.tilted basis=aug-cc-pvdz method=generic n_ao=18 E=-1.0550911572 roots=-1.0550911572,-0.7040245249,-0.5798412779 info=dense wall_s=1.1
+PY tag=perpcgo.H2t.tilted basis=aug-cc-pvdz method=generic n_ao=18 E=-1.2425410056 roots=-1.2425410056,-1.0420907188,-0.9369347658 info=dense wall_s=0.2
+PY tag=cbs.H.B0.00 basis=un-aug-cc-pvtz method=generic n_ao=25 E=-0.4998213171 roots=-0.4998213171,-0.1239911962,-0.0869142205
+PY tag=cbs.H.B0.50 basis=un-aug-cc-pvtz method=generic n_ao=25 E=-0.6964710480 roots=-0.6964710480,-0.3258007390,-0.1968470061
+PY tag=cbs.H.B1.00 basis=un-aug-cc-pvtz method=generic n_ao=25 E=-0.8304973699 roots=-0.8304973699,-0.4000015871,-0.3031904285
+PY tag=cbs.H.B2.25 basis=un-aug-cc-pvtz method=generic n_ao=25 E=-1.0431922792 roots=-1.0431922792,-0.4656008418,-0.0183332759
+PY tag=cbs.H2+.B0.00 basis=un-aug-cc-pvtz method=generic n_ao=50 E=-0.5984258838 roots=-0.5984258838,-0.0769852938,0.1322741756
+PY tag=cbs.H2.B0.00 basis=un-aug-cc-pvtz method=RHF n_ao=50 E=-1.1331153273 converged=True
+PY tag=cbs.He.B0.00 basis=un-aug-cc-pvtz method=RHF n_ao=26 E=-2.8611840375 converged=True
+PY tag=cbs.H2+.B1.00 basis=un-aug-cc-pvtz method=generic n_ao=50 E=-0.9737926664 roots=-0.9737926664,-0.4211090142,-0.3750766504
+PY tag=cbs.H2.B1.00 basis=un-aug-cc-pvtz method=RHF n_ao=50 E=-0.8374167552 converged=True
+PY tag=cbs.He.B1.00 basis=un-aug-cc-pvtz method=RHF n_ao=26 E=-2.6871074622 converged=True
+PY tag=z0.H basis=cc-pvdz method=spin1 n_ao=5 E=-0.4992784034 roots=-0.4992784034 wall_s=0.0
+PY tag=z0.H2_1.400 basis=cc-pvdz method=spin1 n_ao=10 E=-1.1633987320 roots=-1.1633987320 wall_s=0.0
+PY tag=z0.H3_1.700 basis=cc-pvdz method=fq3 n_ao=15 E=-1.6454036390 roots=-1.6454036390 info=True wall_s=0.1
+PY tag=z0.H3_1.700 basis=cc-pvdz method=spin1 n_ao=15 E=-1.6454036390 roots=-1.6454036390 wall_s=0.2
+PY tag=z0.H3_1.757 basis=cc-pvdz method=fq3 n_ao=15 E=-1.6465107228 roots=-1.6465107228 info=True wall_s=0.1
+PY tag=z0.H3_1.757 basis=cc-pvdz method=spin1 n_ao=15 E=-1.6465107228 roots=-1.6465107228 wall_s=0.3
+PY tag=z0.H3_1.800 basis=cc-pvdz method=fq3 n_ao=15 E=-1.6465723094 roots=-1.6465723094 info=True wall_s=0.2
+PY tag=z0.H3_1.800 basis=cc-pvdz method=spin1 n_ao=15 E=-1.6465723094 roots=-1.6465723094 wall_s=0.2
+PY tag=z0.H basis=aug-cc-pvdz method=spin1 n_ao=9 E=-0.4993343154 roots=-0.4993343154 wall_s=0.0
+PY tag=z0.H2_1.400 basis=aug-cc-pvdz method=spin1 n_ao=18 E=-1.1646077906 roots=-1.1646077906 wall_s=0.2
+PY tag=z0.H3_1.700 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.6481857582 roots=-1.6481857582 info=True wall_s=0.3
+PY tag=z0.H3_1.700 basis=aug-cc-pvdz method=spin1 n_ao=27 E=-1.6481857582 roots=-1.6481857582 wall_s=1.3
+PY tag=z0.H3_1.757 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.6493281728 roots=-1.6493281728 info=True wall_s=0.2
+PY tag=z0.H3_1.757 basis=aug-cc-pvdz method=spin1 n_ao=27 E=-1.6493281728 roots=-1.6493281728 wall_s=0.8
+PY tag=z0.H3_1.800 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.6494331002 roots=-1.6494331002 info=True wall_s=0.4
+PY tag=z0.H3_1.800 basis=aug-cc-pvdz method=spin1 n_ao=27 E=-1.6494331002 roots=-1.6494331002 wall_s=1.5
+PY tag=z0.H basis=cc-pvtz method=spin1 n_ao=14 E=-0.4998098113 roots=-0.4998098113 wall_s=0.0
+PY tag=z0.H2_1.400 basis=cc-pvtz method=spin1 n_ao=28 E=-1.1723345935 roots=-1.1723345935 wall_s=0.2
+PY tag=z0.H3_1.700 basis=cc-pvtz method=fq3 n_ao=42 E=-1.6557447369 roots=-1.6557447369 info=True wall_s=0.9
+PY tag=z0.H3_1.700 basis=cc-pvtz method=spin1 n_ao=42 E=-1.6557447369 roots=-1.6557447369 wall_s=22.1
+PY tag=z0.H3_1.757 basis=cc-pvtz method=fq3 n_ao=42 E=-1.6563084980 roots=-1.6563084980 info=True wall_s=1.3
+PY tag=z0.H3_1.757 basis=cc-pvtz method=spin1 n_ao=42 E=-1.6563084980 roots=-1.6563084980 wall_s=23.5
+PY tag=z0.H3_1.800 basis=cc-pvtz method=fq3 n_ao=42 E=-1.6560304546 roots=-1.6560304546 info=True wall_s=1.4
+PY tag=z0.H3_1.800 basis=cc-pvtz method=spin1 n_ao=42 E=-1.6560304546 roots=-1.6560304546 wall_s=22.3
+PY tag=z0.H basis=un-aug-cc-pvtz method=spin1 n_ao=25 E=-0.4998213171 roots=-0.4998213171 wall_s=0.0
+PY tag=z0.H2_1.400 basis=un-aug-cc-pvtz method=spin1 n_ao=50 E=-1.1729069407 roots=-1.1729069407 wall_s=2.3
+PY tag=z0.H3_1.700 basis=un-aug-cc-pvtz method=fq3 n_ao=75 E=-1.6567071028 roots=-1.6567071028 info=True wall_s=15.8
+PY tag=z0.H3_1.757 basis=un-aug-cc-pvtz method=fq3 n_ao=75 E=-1.6573061823 roots=-1.6573061823 info=True wall_s=15.2
+PY tag=z0.H3_1.800 basis=un-aug-cc-pvtz method=fq3 n_ao=75 E=-1.6570537732 roots=-1.6570537732 info=True wall_s=15.0
+PY tag=par.H.B0.50 basis=cc-pvdz method=nosym n_ao=5 E=-0.6931551380 roots=-0.6931551380,0.0789135162,0.4534040085 info=1e wall_s=0.1
+PY tag=par.H.B0.50 basis=cc-pvdz method=generic n_ao=5 E=-0.6931551380 roots=-0.6931551380,0.0789135162,0.4534040085 info=1e wall_s=0.0
+PY tag=par.H2s.B0.50 basis=cc-pvdz method=fq2 n_ao=10 E=-1.0770459187 roots=-1.0770459187,-0.6563017174,-0.5095504102 info=dense,herm_defect=9.0e-15 wall_s=0.0
+PY tag=par.H2s.B0.50 basis=cc-pvdz method=nosym n_ao=10 E=-1.0770459187 roots=-1.0770459187,-0.6563017174,-0.5095504102 info=True wall_s=0.3
+PY tag=par.H2s.B0.50 basis=cc-pvdz method=generic n_ao=10 E=-1.0770459187 roots=-1.0770459187,-0.6563017174,-0.5095504102 info=dense wall_s=0.1
+PY tag=par.H2t.B0.50 basis=cc-pvdz method=fq2 n_ao=10 E=-1.1563017174 roots=-1.1563017174,-0.8051964634,-0.5685866742 info=dense,herm_defect=2.1e-15 wall_s=0.1
+PY tag=par.H2t.B0.50 basis=cc-pvdz method=nosym n_ao=10 E=-1.1563017174 roots=-1.1563017174,-0.8051964634,-0.5685866742 info=True wall_s=0.2
+PY tag=par.H2t.B0.50 basis=cc-pvdz method=generic n_ao=10 E=-1.1563017174 roots=-1.1563017174,-0.8051964634,-0.5685866742 info=dense wall_s=0.0
+PY tag=par.H.B1.00 basis=cc-pvdz method=nosym n_ao=5 E=-0.8183905827 roots=-0.8183905827,0.0823586165,0.3134615849 info=1e wall_s=0.1
+PY tag=par.H.B1.00 basis=cc-pvdz method=generic n_ao=5 E=-0.8183905827 roots=-0.8183905827,0.0823586165,0.3134615849 info=1e wall_s=0.0
+PY tag=par.H2s.B1.00 basis=cc-pvdz method=fq2 n_ao=10 E=-0.8676751497 roots=-0.8676751497,-0.3971770837,-0.1663677209 info=dense,herm_defect=4.8e-15 wall_s=0.0
+PY tag=par.H2s.B1.00 basis=cc-pvdz method=nosym n_ao=10 E=-0.8676751497 roots=-0.8676751497,-0.3971770837,-0.1663677209 info=True wall_s=0.3
+PY tag=par.H2s.B1.00 basis=cc-pvdz method=generic n_ao=10 E=-0.8676751497 roots=-0.8676751497,-0.3971770837,-0.1663677209 info=dense wall_s=0.0
+PY tag=par.H2t.B1.00 basis=cc-pvdz method=fq2 n_ao=10 E=-1.3971770837 roots=-1.3971770837,-1.0926234306,-0.7057846700 info=dense,herm_defect=3.7e-15 wall_s=0.0
+PY tag=par.H2t.B1.00 basis=cc-pvdz method=nosym n_ao=10 E=-1.3971770837 roots=-1.3971770837,-1.0926234306,-0.7057846700 info=True wall_s=0.2
+PY tag=par.H2t.B1.00 basis=cc-pvdz method=generic n_ao=10 E=-1.3971770837 roots=-1.3971770837,-1.0926234306,-0.7057846700 info=dense wall_s=0.0
+PY tag=par.H3.B0.20 basis=cc-pvdz method=fq3 n_ao=15 E=-1.7224461431 roots=-1.7224461431,-1.4672092203,-1.3535687928 info=True wall_s=0.4
+PY tag=par.H3.B0.20 basis=cc-pvdz method=nosym n_ao=15 E=-1.7224461431 roots=-1.7224461431,-1.4672092203,-1.3535687928 info=True wall_s=1.9
+PY tag=par.H3.B0.20 basis=cc-pvdz method=generic n_ao=15 E=-1.7224461431 roots=-1.7224461431,-1.4672092203,-1.3535687928 info=dense wall_s=16.0
+PY tag=par.H3.B0.50 basis=cc-pvdz method=fq3 n_ao=15 E=-1.7560458194 roots=-1.7560458194,-1.4926449522,-1.3479635542 info=True wall_s=0.4
+PY tag=par.H3.B0.50 basis=cc-pvdz method=nosym n_ao=15 E=-1.7560458194 roots=-1.7560458194,-1.4926449522,-1.3479635542 info=True wall_s=1.6
+PY tag=par.H3.B0.50 basis=cc-pvdz method=generic n_ao=15 E=-1.7560458194 roots=-1.7560458194,-1.4926449522,-1.3479635542 info=dense wall_s=16.1
+PY tag=par.H3.B1.00 basis=cc-pvdz method=fq3 n_ao=15 E=-1.6755927939 roots=-1.6755927939,-1.3982833381,-1.1574262616 info=True wall_s=0.3
+PY tag=par.H3.B1.00 basis=cc-pvdz method=nosym n_ao=15 E=-1.6755927939 roots=-1.6755927939,-1.3982833381,-1.1574262616 info=True wall_s=1.7
+PY tag=par.H3.B1.00 basis=cc-pvdz method=generic n_ao=15 E=-1.6755927939 roots=-1.6755927939,-1.3982833381,-1.1574262616 info=dense wall_s=16.8
+PY tag=par.H.B0.50 basis=aug-cc-pvdz method=nosym n_ao=9 E=-0.6938424888 roots=-0.6938424888,-0.3366014070,-0.1906365002 info=1e wall_s=0.1
+PY tag=par.H.B0.50 basis=aug-cc-pvdz method=generic n_ao=9 E=-0.6938424888 roots=-0.6938424888,-0.3366014070,-0.1906365002 info=1e wall_s=0.0
+PY tag=par.H2s.B0.50 basis=aug-cc-pvdz method=fq2 n_ao=18 E=-1.0785960396 roots=-1.0785960396,-0.6646728211,-0.6626175433 info=dense,herm_defect=2.2e-10 wall_s=0.1
+PY tag=par.H2s.B0.50 basis=aug-cc-pvdz method=nosym n_ao=18 E=-1.0785960396 roots=-1.0785960396,-0.6646728211,-0.6626175433 info=True wall_s=0.6
+PY tag=par.H2s.B0.50 basis=aug-cc-pvdz method=generic n_ao=18 E=-1.0785960396 roots=-1.0785960396,-0.6646728211,-0.6626175433 info=dense wall_s=1.4
+PY tag=par.H2t.B0.50 basis=aug-cc-pvdz method=fq2 n_ao=18 E=-1.1646728211 roots=-1.1646728211,-1.1626175433,-0.9136281108 info=dense,herm_defect=4.0e-12 wall_s=0.2
+PY tag=par.H2t.B0.50 basis=aug-cc-pvdz method=nosym n_ao=18 E=-1.1646728211 roots=-1.1646728211,-1.1626175433,-0.9136281108 info=True wall_s=0.6
+PY tag=par.H2t.B0.50 basis=aug-cc-pvdz method=generic n_ao=18 E=-1.1646728211 roots=-1.1646728211,-1.1626175433,-0.9136281108 info=dense wall_s=0.1
+PY tag=par.H.B1.00 basis=aug-cc-pvdz method=nosym n_ao=9 E=-0.8193571270 roots=-0.8193571270,-0.3082697293,-0.1402184853 info=1e wall_s=0.1
+PY tag=par.H.B1.00 basis=aug-cc-pvdz method=generic n_ao=9 E=-0.8193571270 roots=-0.8193571270,-0.3082697293,-0.1402184853 info=1e wall_s=0.1
+PY tag=par.H2s.B1.00 basis=aug-cc-pvdz method=fq2 n_ao=18 E=-0.8712867324 roots=-0.8712867324,-0.4276277459,-0.3598895978 info=dense,herm_defect=1.8e-11 wall_s=0.1
+PY tag=par.H2s.B1.00 basis=aug-cc-pvdz method=nosym n_ao=18 E=-0.8712867324 roots=-0.8712867324,-0.4276277459,-0.3598895978 info=True wall_s=0.7
+PY tag=par.H2s.B1.00 basis=aug-cc-pvdz method=generic n_ao=18 E=-0.8712867324 roots=-0.8712867324,-0.4276277459,-0.3598895978 info=dense wall_s=1.3
+PY tag=par.H2t.B1.00 basis=aug-cc-pvdz method=fq2 n_ao=18 E=-1.4276277459 roots=-1.4276277459,-1.3598895978,-0.9783833819 info=dense,herm_defect=4.4e-12 wall_s=0.1
+PY tag=par.H2t.B1.00 basis=aug-cc-pvdz method=nosym n_ao=18 E=-1.4276277459 roots=-1.4276277459,-1.3598895978,-0.9783833819 info=True wall_s=0.6
+PY tag=par.H2t.B1.00 basis=aug-cc-pvdz method=generic n_ao=18 E=-1.4276277459 roots=-1.4276277459,-1.3598895978,-0.9783833819 info=dense wall_s=0.1
+PY tag=par.H3.B0.20 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.7249362185 roots=-1.7249362185,-1.4798969095,-1.4719498200 info=True wall_s=0.8
+PY tag=par.H3.B0.20 basis=aug-cc-pvdz method=nosym n_ao=27 E=-1.7249362185 roots=-1.7249362185,-1.4798969095,-1.4719498200 info=True wall_s=90.5
+PY tag=par.H3.B0.50 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.7605120347 roots=-1.7605120347,-1.5411304929,-1.4994555765 info=True wall_s=1.5
+PY tag=par.H3.B0.50 basis=aug-cc-pvdz method=nosym n_ao=27 E=-1.7605120347 roots=-1.7605120347,-1.5411304929,-1.4994555765 info=True wall_s=101.5
+PY tag=par.H3.B1.00 basis=aug-cc-pvdz method=fq3 n_ao=27 E=-1.6836284351 roots=-1.6836284351,-1.4150208959,-1.3586632273 info=True wall_s=0.9
+PY tag=par.H3.B1.00 basis=aug-cc-pvdz method=nosym n_ao=27 E=-1.6836284351 roots=-1.6836284351,-1.4150208959,-1.3586632273 info=True wall_s=120.0
+PY tag=par.H.B0.50 basis=cc-pvtz method=nosym n_ao=14 E=-0.6953196226 roots=-0.6953196226,-0.1175690039,-0.0079134463 info=1e wall_s=0.0
+PY tag=par.H.B0.50 basis=cc-pvtz method=generic n_ao=14 E=-0.6953196226 roots=-0.6953196226,-0.1175690039,-0.0079134463 info=1e wall_s=0.0
+PY tag=par.H2s.B0.50 basis=cc-pvtz method=fq2 n_ao=28 E=-1.0859546887 roots=-1.0859546887,-0.6651249519,-0.5202395025 info=dense,herm_defect=4.7e-12 wall_s=0.3
+PY tag=par.H2s.B0.50 basis=cc-pvtz method=nosym n_ao=28 E=-1.0859546887 roots=-1.0859546887,-0.6651249519,-0.5202395025 info=True wall_s=8.8
+PY tag=par.H2s.B0.50 basis=cc-pvtz method=generic n_ao=28 E=-1.0859546887 roots=-1.0859546887,-0.6651249519,-0.5202395025 info=dense wall_s=32.8
+PY tag=par.H2t.B0.50 basis=cc-pvtz method=fq2 n_ao=28 E=-1.1651249519 roots=-1.1651249519,-1.0197152180,-0.8569789514 info=dense,herm_defect=5.4e-13 wall_s=0.7
+PY tag=par.H2t.B0.50 basis=cc-pvtz method=nosym n_ao=28 E=-1.1651249519 roots=-1.1651249519,-1.0197152180,-0.8569789514 info=True wall_s=5.7
+PY tag=par.H2t.B0.50 basis=cc-pvtz method=generic n_ao=28 E=-1.1651249519 roots=-1.1651249519,-1.0197152180,-0.8569789514 info=dense wall_s=1.6
+PY tag=par.H.B1.00 basis=cc-pvtz method=nosym n_ao=14 E=-0.8242908213 roots=-0.8242908213,-0.3706145939,-0.0343976318 info=1e wall_s=0.1
+PY tag=par.H.B1.00 basis=cc-pvtz method=generic n_ao=14 E=-0.8242908213 roots=-0.8242908213,-0.3706145939,-0.0343976318 info=1e wall_s=0.1
+PY tag=par.H2s.B1.00 basis=cc-pvtz method=fq2 n_ao=28 E=-0.8780713471 roots=-0.8780713471,-0.4326241348,-0.4265894334 info=dense,herm_defect=3.4e-12 wall_s=0.4
+PY tag=par.H2s.B1.00 basis=cc-pvtz method=nosym n_ao=28 E=-0.8780713471 roots=-0.8780713471,-0.4326241348,-0.4265894334 info=True wall_s=8.0
+PY tag=par.H2s.B1.00 basis=cc-pvtz method=generic n_ao=28 E=-0.8780713471 roots=-0.8780713471,-0.4326241348,-0.4265894334 info=dense wall_s=31.9
+PY tag=par.H2t.B1.00 basis=cc-pvtz method=fq2 n_ao=28 E=-1.4326241348 roots=-1.4326241348,-1.4265894334,-0.9325243404 info=dense,herm_defect=3.6e-13 wall_s=0.3
+PY tag=par.H2t.B1.00 basis=cc-pvtz method=nosym n_ao=28 E=-1.4326241348 roots=-1.4326241348,-1.4265894334,-0.9325243404 info=True wall_s=7.9
+PY tag=par.H2t.B1.00 basis=cc-pvtz method=generic n_ao=28 E=-1.4326241348 roots=-1.4326241348,-1.4265894334,-0.9325243404 info=dense wall_s=1.1
+PY tag=par.H3.B0.20 basis=cc-pvtz method=fq3 n_ao=42 E=-1.7319028102 roots=-1.7319028102,-1.4766518465,-1.3880310404 info=True wall_s=3.3
+PY tag=par.H3.B0.50 basis=cc-pvtz method=fq3 n_ao=42 E=-1.7668060392 roots=-1.7668060392,-1.5037002181,-1.3927144574 info=True wall_s=6.2
+PY tag=par.H3.B1.00 basis=cc-pvtz method=fq3 n_ao=42 E=-1.6905604496 roots=-1.6905604496,-1.4382623500,-1.4199261588 info=True wall_s=3.6
+PY tag=par.H.B0.50 basis=un-aug-cc-pvtz method=generic n_ao=25 E=-0.6964710480 roots=-0.6964710480,-0.3258007390,-0.1968470061 info=1e wall_s=0.0
+PY tag=par.H2s.B0.50 basis=un-aug-cc-pvtz method=fq2 n_ao=50 E=-1.0868114290 roots=-1.0868114290,-0.6694035504,-0.6637059742 info=dense,herm_defect=2.8e-09 wall_s=3.3
+PY tag=par.H2t.B0.50 basis=un-aug-cc-pvtz method=fq2 n_ao=50 E=-1.1694035504 roots=-1.1694035504,-1.1637059742,-0.9348720210 info=dense,herm_defect=2.1e-09 wall_s=1.7
+PY tag=par.H2t.B0.50 basis=un-aug-cc-pvtz method=generic n_ao=50 E=-1.1694035504 roots=-1.1694035504,-1.1637059742,-0.9348720210 info=dense wall_s=43.2
+PY tag=par.H.B1.00 basis=un-aug-cc-pvtz method=generic n_ao=25 E=-0.8304973699 roots=-0.8304973699,-0.4000015871,-0.3031904285 info=1e wall_s=0.0
+PY tag=par.H2s.B1.00 basis=un-aug-cc-pvtz method=fq2 n_ao=50 E=-0.8818297580 roots=-0.8818297580,-0.4586528788,-0.4388678971 info=dense,herm_defect=2.9e-09 wall_s=3.6
+PY tag=par.H2t.B1.00 basis=un-aug-cc-pvtz method=fq2 n_ao=50 E=-1.4586528788 roots=-1.4586528788,-1.4388678971,-1.2803111253 info=dense,herm_defect=1.4e-09 wall_s=2.2
+PY tag=par.H2t.B1.00 basis=un-aug-cc-pvtz method=generic n_ao=50 E=-1.4586528788 roots=-1.4586528788,-1.4388678971,-1.2803111253 info=dense wall_s=39.9
+PY tag=par.H3.B0.20 basis=un-aug-cc-pvtz method=fq3 n_ao=75 E=-1.7328693914 roots=-1.7328693914,-1.5093947088,-1.4794048353 info=True wall_s=49.2
+PY tag=par.H3.B0.50 basis=un-aug-cc-pvtz method=fq3 n_ao=75 E=-1.7684123607 roots=-1.7684123607,-1.5441795952,-1.5064945338 info=True wall_s=67.5
+PY tag=par.H3.B1.00 basis=un-aug-cc-pvtz method=fq3 n_ao=75 E=-1.6947090640 roots=-1.6947090640,-1.4595237913,-1.4271954180 info=True wall_s=66.8

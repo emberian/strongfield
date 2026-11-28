@@ -174,6 +174,18 @@ fn main() {
         }
     }
 
+    // ---- 2e. excited-root scan: the two cc-pVDZ H3 cases where the 3-root Davidson returns the
+    //          4th eigenvalue as its 3rd (reference roots in results/xcheck/comparison.md) --------
+    if want("rootscan") {
+        let r = 1.757;
+        for k in [3, 4, 6, 8] {
+            let f = MagneticField::along_z(1.0);
+            fci_case(&format!("rootscan.par.H3.B1.00.k{k}"), "cc-pvdz", &h_chain_z(&[-r, 0.0, r], origin), &f, 1, 2, k);
+            let f = MagneticField::along_z(0.5).with_london(false);
+            fci_case(&format!("rootscan.perpcgo.H3.B0.50.k{k}"), "cc-pvdz", &h_chain_x(&[-r, 0.0, r]), &f, 1, 2, k);
+        }
+    }
+
     // ---- 3. complete-basis-limit references (HelFEM): un-aug-cc-pVTZ basis-set error --------
     if want("cbs") {
         let bname = "un-aug-cc-pvtz";

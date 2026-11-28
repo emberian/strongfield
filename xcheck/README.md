@@ -40,10 +40,13 @@ the comparison table are in `results/xcheck/`.
   correctly with the common origin, and gives `L_z (p_x + i p_y) = +(p_x + i p_y)`; that
   `int1e_rr` uses the common origin; and that the generic complex determinant FCI reproduces
   PySCF `direct_spin1` at zero field.
-- The PySCF side has two independent finite-field solvers for the parallel cases (`nosym`: real
-  Hamiltonian in L_z-adapted complex-spherical orbitals with PySCF's `direct_nosym`, random
-  start vectors so no symmetry sector is excluded; `generic`: complex Hermitian Hamiltonian in
-  real AOs with the determinant FCI written in the script).
+- The PySCF side uses PySCF's integrals and several independent solvers, cross-validated in
+  `selftest` and by appearing side by side in the table: `spin1` (PySCF `direct_spin1`, zero
+  field), `nosym` (real Hamiltonian in L_z-adapted complex-spherical orbitals with PySCF's
+  `direct_nosym`, random start vectors so no symmetry sector is excluded), `generic` (complex
+  Hermitian determinant FCI written in the script, dense), `fq2` (dense first-quantised
+  two-electron Hamiltonian) and `fq3` (first-quantised three-electron Davidson, cost n^5, used
+  for the large H3 cases where PySCF's FCI needs minutes to an hour per point).
 
 ## Rerun
 
@@ -52,10 +55,11 @@ aug-cc-pVTZ H3 FCI points, which take several minutes each):
 
     cargo run --release --bin xcheck_points > results/xcheck/strongfield.log
     # or a subset:  cargo run --release --bin xcheck_points z0,par
+    # groups: z0 par parshift perpcgo perplondon rootscan cbs
 
 PySCF (Python 3.12; `pip install pyscf numpy scipy`):
 
-    python xcheck/pyscf_points.py > results/xcheck/pyscf.log
+    python xcheck/pyscf_points.py > results/xcheck/pyscf.log      # about 10 minutes on 6 threads
 
 HelFEM (needs a C++ and Fortran compiler, CMake, HDF5, libxc, BLAS/LAPACK; Eigen and the other
 dependencies are fetched by its CMake):

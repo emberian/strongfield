@@ -6,6 +6,7 @@ pub mod basis_data;
 pub mod boys;
 pub mod fci;
 pub mod integrals;
+pub mod lab_analogues;
 pub mod landau;
 pub mod monopole;
 pub mod reactions;

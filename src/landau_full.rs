@@ -450,7 +450,7 @@ fn davidson(
             projected[(0, 0)] = C::from(energy);
         }
         for (i, v) in r.iter_mut().enumerate() {
-            *v /= (diag[i] - energy).abs().max(0.15);
+            *v /= (diag[i] - energy).abs().max(1e-3);
         }
         for _ in 0..2 {
             for v in &vs {

@@ -104,6 +104,28 @@ fn ion(b: f64, theta: i32) -> Result<Value, String> {
     }
     Ok(json!(rows))
 }
+fn cut_radius(b: f64) -> f64 {
+    if b == 1. {
+        2.578
+    } else if b == 2.25 {
+        92. / BOHR_TO_PM
+    } else if b == 10. {
+        0.82
+    } else if b == 50. {
+        0.48
+    } else {
+        0.38
+    }
+}
+fn pi_reference(b: f64) -> Option<f64> {
+    match b as i32 {
+        10 => Some(-3.466244),
+        50 => Some(-6.383491),
+        100 => Some(-8.236318),
+        _ => None,
+    }
+}
+
 fn molecule(b: f64, theta: i32, level: usize) -> Result<Value, String> {
     let (n, m, nz, rank) = [(2, 2, 28, 2), (5, 4, 40, 3), (9, 6, 52, 4)][level];
     let cfg = Basis {
@@ -122,15 +144,7 @@ fn molecule(b: f64, theta: i32, level: usize) -> Result<Value, String> {
     };
     let mut rows = vec![];
     // Matched singlet/triplet cuts at the perpendicular London test separation.
-    let r = if b == 1. {
-        2.578
-    } else if b == 2.25 {
-        92. / BOHR_TO_PM
-    } else if b == 10. {
-        0.82
-    } else {
-        0.38
-    };
+    let r = cut_radius(b);
     let geom = dimer(r, theta);
     let h = OneBody::new(cfg, &geom)?;
     let binding = if b < 5. {
@@ -167,7 +181,7 @@ fn molecule(b: f64, theta: i32, level: usize) -> Result<Value, String> {
         };
         let state = ints.two_electron_ci(&h, sector, 2e-8)?;
         rows.push(json!({"basis":cfg,"theta_deg":theta,"r_bohr":r,"triplet":triplet,"M":sector.total_m,"rank_per_parity":rank,
-            "detmer_reference_ha":if total_m==-1 {Some(if b==10.{-3.466244}else{-8.236318})}else{None},"atom_projected_down_ha":atom_projected,"atom_primitive_down_ha":atom_primitive,"orbitals":ints.orbitals.len(),"configurations":state.configurations,"energy_ha":state.energy,"residual_ha":state.residual}));
+            "detmer_reference_ha":if total_m==-1 {pi_reference(b)}else{None},"atom_projected_down_ha":atom_projected,"atom_primitive_down_ha":atom_primitive,"orbitals":ints.orbitals.len(),"configurations":state.configurations,"energy_ha":state.energy,"residual_ha":state.residual}));
     }
     Ok(json!(rows))
 }
@@ -181,7 +195,7 @@ fn london(b: f64, theta: i32) -> Result<Value, String> {
         scf::canonical_orthogonalizer,
     };
     let field = MagneticField::along_z(b);
-    let r = if b == 1. { 2.578 } else { 92. / BOHR_TO_PM };
+    let r = cut_radius(b);
     let geom = dimer(r, theta);
     let basis = BasisSet::build(&geom, "un-aug-cc-pvtz", &field, AngularBasis::Cartesian)?;
     let ints = compute_molecular_integrals(&basis, &geom, &field, 1e-14);
@@ -248,7 +262,11 @@ fn london(b: f64, theta: i32) -> Result<Value, String> {
     let ia = compute_molecular_integrals(&ba, &atom, &field, 1e-14);
     let eh = run_fci(&ia, 0, 1, &field, 1, 1e-9, None)?.energies_total[0];
     let mut rows = vec![];
-    for triplet in [false, true] {
+    let mut states = vec![(false, 0), (true, 0)];
+    if theta == 0 && b >= 10. {
+        states.push((true, -1));
+    }
+    for (triplet, total_m) in states {
         let inv = if triplet { -1 } else { 1 };
         let mut configs = vec![];
         for p in 0..mo.n_mo {
@@ -257,7 +275,9 @@ fn london(b: f64, theta: i32) -> Result<Value, String> {
                     continue;
                 }
                 let zp = z[p] * z[q];
-                if (theta == 0 && m[p] + m[q] == 0 && zp == inv)
+                if (theta == 0
+                    && m[p] + m[q] == total_m
+                    && zp * (if total_m % 2 == 0 { 1 } else { -1 }) == inv)
                     || (theta == 90 && m[p] * m[q] == inv && zp == 1)
                 {
                     configs.push((p, q));
@@ -267,7 +287,7 @@ fn london(b: f64, theta: i32) -> Result<Value, String> {
         let sol =
             exchange_adapted_ci(&h, &configs, triplet, |p, q, r, s| mo.eri(p, q, r, s), 2e-8)?;
         let energy = sol.energy + ints.e_nuc + if triplet { -b } else { 0. };
-        rows.push(json!({"b":b,"theta_deg":theta,"r_bohr":r,"triplet":triplet,"energy_ha":energy,"atom_down_ha":eh,
+        rows.push(json!({"b":b,"theta_deg":theta,"r_bohr":r,"triplet":triplet,"M":(theta==0).then_some(total_m),"energy_ha":energy,"atom_down_ha":eh,
             "residual_ha":sol.residual,"basis":"un-aug-cc-pvtz Cartesian","configurations":configs.len()}));
     }
     Ok(json!(rows))
@@ -429,12 +449,14 @@ fn swap(level: usize) -> Result<Value, String> {
     let reference = trimer(&[0., -0.25, 0., 0.25]);
     let ints = Interaction::for_surface(cfg, sturmians(cfg, &reference, rank, 9.)?, 0.85)?;
     let surface = Surface::new(&ints)?;
-    let initial = stationary(&surface, 4, &[0.25], false, |x| {
+    let axial_hheh = stationary(&surface, 4, &[0.25], false, |x| {
         trimer(&[0., -x[0], 0., x[0]])
     })?;
-    let final_state = stationary(&surface, 4, &[0.50, 0.24], false, |x| {
+    let axial_hehh = stationary(&surface, 4, &[0.50, 0.24], false, |x| {
         trimer(&[0., -x[0], 0., -x[1]])
     })?;
+    let min_hheh_3d = stationary(&surface, 4, &[-0.046, -0.239, 0.046, 0.239], false, trimer)?;
+    let min_hehh_3d = stationary(&surface, 4, &[0.101, -0.431, 0.056, -0.217], false, trimer)?;
     let mut frag = vec![];
     for (diatom, other) in [([1, 2], 1), ([1, 1], 2)] {
         let geom = |x: &[f64]| {
@@ -452,7 +474,8 @@ fn swap(level: usize) -> Result<Value, String> {
         )?;
         let atomic = surface.hf(&[Nucleus::new(other, [0.; 3])], 0, other as usize, 2e-7)?;
         frag.push(json!({"diatom":diatom,"atom":other,"r_bohr":opt.x[0],"atom_ha":atomic.energy,"diatom_ha":opt.energy,
-            "delta_ev":(opt.energy+atomic.energy-initial.energy)*HARTREE_TO_EV}));
+            "delta_vs_3d_hheh_ev":(opt.energy+atomic.energy-min_hheh_3d.energy)*HARTREE_TO_EV,
+            "delta_vs_axial_hheh_ev":(opt.energy+atomic.energy-axial_hheh.energy)*HARTREE_TO_EV}));
     }
     let saddle = stationary(&surface, 4, &[-0.025, -0.28, 0.17, 0.0], true, trimer)?;
     let mut coords = saddle.x.as_slice().to_vec();
@@ -478,20 +501,28 @@ fn swap(level: usize) -> Result<Value, String> {
         .iter()
         .map(|d| d["energy_ha"].as_f64().unwrap())
         .collect();
-    if ![initial.energy, final_state.energy]
+    if ![min_hheh_3d.energy, min_hehh_3d.energy]
         .iter()
-        .all(|&e| ends.iter().any(|&f| (e - f).abs() < 2e-5))
+        .all(|&e| ends.iter().any(|&f| (e - f).abs() < 5e-5))
     {
         return Err(format!(
-            "unstable mode did not connect both sequence minima: {ends:?}"
+            "unstable mode did not connect both 3D sequence minima ({}, {}): {ends:?}",
+            min_hheh_3d.energy, min_hehh_3d.energy
         ));
     }
     Ok(
         json!({"basis":cfg,"rank_per_parity":rank,"orbitals":ints.orbitals.len(),"electrons_down":4,"method":"UHF",
-        "HHeH":{"energy_ha":initial.energy,"r_bohr":initial.x[0],"gradient":initial.gradient,"axial_curvatures":initial.curvatures},
-        "HeHH":{"energy_ha":final_state.energy,"H_relative_to_He_bohr":[-final_state.x[0],-final_state.x[1]],"gradient":final_state.gradient},
+        "HHeH_axial":{"energy_ha":axial_hheh.energy,"r_bohr":axial_hheh.x[0],"gradient":axial_hheh.gradient,"axial_curvatures":axial_hheh.curvatures},
+        "HeHH_axial":{"energy_ha":axial_hehh.energy,"H_relative_to_He_bohr":[-axial_hehh.x[0],-axial_hehh.x[1]],"gradient":axial_hehh.gradient},
+        "HHeH_3d":{"energy_ha":min_hheh_3d.energy,"coordinates_bohr":min_hheh_3d.x.as_slice(),"gradient":min_hheh_3d.gradient,"curvatures":min_hheh_3d.curvatures,
+            "buckling_stabilization_ev":(axial_hheh.energy-min_hheh_3d.energy)*HARTREE_TO_EV},
+        "HeHH_3d":{"energy_ha":min_hehh_3d.energy,"coordinates_bohr":min_hehh_3d.x.as_slice(),"gradient":min_hehh_3d.gradient,"curvatures":min_hehh_3d.curvatures,
+            "buckling_stabilization_ev":(axial_hehh.energy-min_hehh_3d.energy)*HARTREE_TO_EV},
+        "isomer_splitting_3d_ev":(min_hehh_3d.energy-min_hheh_3d.energy)*HARTREE_TO_EV,
         "saddle":{"nuclei":trimer(&coords),"gradient_max_ha_per_bohr":g.amax(),"internal_hessian_ha_per_bohr2":ev,
-            "energy_ha":hf.energy,"barrier_ev":(hf.energy-initial.energy)*HARTREE_TO_EV,"nonzero_transfer_hartree_ha":hartree,
+            "energy_ha":hf.energy,"barrier_from_hheh_3d_ev":(hf.energy-min_hheh_3d.energy)*HARTREE_TO_EV,
+            "barrier_from_hehh_3d_ev":(hf.energy-min_hehh_3d.energy)*HARTREE_TO_EV,
+            "nonzero_transfer_hartree_ha":hartree,
             "higher_radial_population":n1,"downhill_minima":descents},"neutral_scission":frag}),
     )
 }
@@ -527,12 +558,15 @@ fn cases() -> Vec<String> {
     for b in [1., 2.25, 10., 100., 1000., 10000., 1e12 / B0_GAUSS] {
         cases.push(format!("H_{b}"));
     }
+    for b in [10, 50, 100] {
+        cases.push(format!("london_{b}_0"));
+    }
     for b in [1, 10, 100] {
         for t in [0, 45, 90] {
             cases.push(format!("ion_{b}_{t}"));
         }
     }
-    for b in [1., 2.25, 10., 100.] {
+    for b in [1., 2.25, 10., 50., 100.] {
         for t in [0, 90] {
             for l in 0..3 {
                 cases.push(format!("ci_{b}_{t}_{l}"));

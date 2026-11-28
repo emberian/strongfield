@@ -76,12 +76,11 @@ The optional spin-down Kohn–Sham solver integrates the Medin–Lai local funct
 
 ## Reproduction
 
-On the designated build host, set the target directory to the worktree's target directory. The ignored test runs the same calculation as the study binary.
+Run the unit tests and the ignored bridge study binary in release mode:
 
 ~~~sh
-export CARGO_TARGET_DIR="$PWD/target" SWARM_MEM_MAX=16G
-swarm-build cargo test --release --lib landau_full::
-swarm-build cargo test --release --bin landau_bridge calculate -- --exact --ignored --nocapture
+cargo test --release --lib landau_full::
+cargo test --release --bin landau_bridge calculate -- --exact --ignored --nocapture
 ~~~
 
 The study checkpoints completed cases under `target/landau-bridge`. Set `LANDAU_CASE` to a case prefix to run a subset, or to `collect` to assemble completed cases into `results/landau_bridge_and_swap.json`. Field and angle are explicit in each result. The gap cuts include the spin-down $M=-1$ triplet at the parallel separations in Detmer et al. [Detmer, Schmelcher & Cederbaum, Table IV](https://arxiv.org/pdf/physics/9711003)

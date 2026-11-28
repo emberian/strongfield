@@ -508,7 +508,7 @@ pub fn run_fci(
             }
         }
         let h_herm = (&h_dense + h_dense.adjoint()) * Complex64::new(0.5, 0.0);
-        let eig = h_herm.hermitian_eigen();
+        let eig = h_herm.symmetric_eigen();
         let mut order: Vec<usize> = (0..n_det).collect();
         order.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
 
@@ -533,7 +533,7 @@ pub fn run_fci(
         return Ok(FciResult {
             energies_total,
             energies_elec,
-            energy_spin_zeeman,
+            energy_spin_zeeman: e_spin_zeeman,
             n_det,
             n_mo: m,
             iterations: 1,
@@ -590,7 +590,7 @@ pub fn run_fci(
                 }
             }
         }
-        let eig = h_sub.hermitian_eigen();
+        let eig = h_sub.symmetric_eigen();
         let mut ord: Vec<usize> = (0..sub_dim).collect();
         ord.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
 
@@ -683,7 +683,7 @@ pub fn run_fci(
     Ok(FciResult {
         energies_total,
         energies_elec,
-        energy_spin_zeeman,
+        energy_spin_zeeman: e_spin_zeeman,
         n_det,
         n_mo: m,
         iterations: it_used,

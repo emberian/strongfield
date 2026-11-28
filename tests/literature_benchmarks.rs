@@ -1,0 +1,214 @@
+//! Primary-literature regression tests for `strongfield`:
+//! - Lopez-Rodriguez et al. (arXiv:2609.15327, 2026) Tables I & II: 9-decimal FCI energies for
+//!   H2 and HeH+ in `un-cc-pvtz` (Spherical).
+//! - Zalialiutdinov et al. (arXiv:2503.17367, 2025) Table II: contracted `cc-pvtz` FCI energies
+//!   for H2 and HeH+ up to B = 1.0 B0.
+//! - Furness et al. (*JCTC* 11:4169, 2015) Table III & Lange et al. (*Science* 337:327, 2012):
+//!   perpendicular paramagnetic bonding of triplet H2 (3Sigma_u+, theta = 90 deg) in uncontracted
+//!   Cartesian `un-aug-cc-pvtz`, including kinetic vs electrostatic decomposition.
+//! - Austad et al. (*PCCP* 22:23502, 2020) Table IV: He atom (1^1S_0 and 2^3P_{-1}) and quintet
+//!   He2 (5A_g, theta = 90 deg) at B = 1.0 B0 in `un-aug-cc-pvtz` (Spherical).
+
+use strongfield::basis::{AngularBasis, BasisSet, MagneticField, Nucleus, BOHR_TO_PM, HARTREE_TO_KJMOL};
+use strongfield::fci::run_fci;
+use strongfield::integrals::compute_molecular_integrals;
+use strongfield::scf::{run_uhf, ScfOptions};
+
+const ANGSTROM_TO_BOHR: f64 = 100.0 / BOHR_TO_PM;
+
+#[test]
+fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
+    // Lopez-Rodriguez et al. (2026) Table I: H2 X^1Sigma_g^+ in unc-cc-pVTZ (spherical)
+    let h2_cases = [
+        (0.00, 1.0, -1.122_127_501),
+        (0.00, 2.0, -1.136_937_088),
+        (0.10, 1.0, -1.118_905_146),
+        (0.10, 2.0, -1.132_381_895),
+        (0.20, 1.0, -1.109_396_894),
+        (0.20, 2.0, -1.119_091_461),
+    ];
+    for &(bz, r, e_ref) in &h2_cases {
+        let nuclei = vec![
+            Nucleus::new(1, [0.0, 0.0, -0.5 * r]),
+            Nucleus::new(1, [0.0, 0.0, 0.5 * r]),
+        ];
+        let field = MagneticField::along_z(bz);
+        let basis = BasisSet::build(&nuclei, "un-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+        let ints = compute_molecular_integrals(&basis, &nuclei, &field, 1e-14);
+        let fci = run_fci(&ints, 1, 1, &field, 1, 1e-9, None).unwrap();
+        let diff = (fci.energies_total[0] - e_ref).abs();
+        assert!(
+            diff < 2e-7,
+            "H2 unc-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
+            fci.energies_total[0],
+            e_ref
+        );
+    }
+
+    // Lopez-Rodriguez et al. (2026) Table II: HeH+ X^1Sigma^+ in unc-cc-pVTZ (spherical)
+    let hehp_cases = [
+        (0.00, 1.5, -2.975_730_074),
+        (0.10, 1.5, -2.974_101_656),
+        (0.20, 1.5, -2.969_236_677),
+    ];
+    for &(bz, r, e_ref) in &hehp_cases {
+        let nuclei = vec![
+            Nucleus::new(2, [0.0, 0.0, 0.0]),
+            Nucleus::new(1, [0.0, 0.0, r]),
+        ];
+        let field = MagneticField::along_z(bz);
+        let basis = BasisSet::build(&nuclei, "un-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+        let ints = compute_molecular_integrals(&basis, &nuclei, &field, 1e-14);
+        let fci = run_fci(&ints, 1, 1, &field, 1, 1e-9, None).unwrap();
+        let diff = (fci.energies_total[0] - e_ref).abs();
+        assert!(
+            diff < 2e-7,
+            "HeH+ unc-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
+            fci.energies_total[0],
+            e_ref
+        );
+    }
+}
+
+#[test]
+fn test_zalialiutdinov_2025_contracted_cc_pvtz_b1() {
+    // Contracted cc-pVTZ at B_|| = 1.0 B0:
+    // H2 at r_eq = 0.651 A -> -0.88507 Ha; HeH+ at r_eq = 0.721 A -> -2.82713 Ha
+    let field = MagneticField::along_z(1.0);
+
+    let r_h2 = 0.651 * ANGSTROM_TO_BOHR;
+    let h2 = vec![
+        Nucleus::new(1, [0.0, 0.0, -0.5 * r_h2]),
+        Nucleus::new(1, [0.0, 0.0, 0.5 * r_h2]),
+    ];
+    let b_h2 = BasisSet::build(&h2, "cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+    let i_h2 = compute_molecular_integrals(&b_h2, &h2, &field, 1e-14);
+    let fci_h2 = run_fci(&i_h2, 1, 1, &field, 1, 1e-9, None).unwrap();
+    assert!(
+        (fci_h2.energies_total[0] - (-0.88507)).abs() < 5e-5,
+        "Contracted cc-pVTZ H2 B=1.0: got {:.6}",
+        fci_h2.energies_total[0]
+    );
+
+    let r_hehp = 0.721 * ANGSTROM_TO_BOHR;
+    let hehp = vec![
+        Nucleus::new(2, [0.0, 0.0, 0.0]),
+        Nucleus::new(1, [0.0, 0.0, r_hehp]),
+    ];
+    let b_hehp = BasisSet::build(&hehp, "cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+    let i_hehp = compute_molecular_integrals(&b_hehp, &hehp, &field, 1e-14);
+    let fci_hehp = run_fci(&i_hehp, 1, 1, &field, 1, 1e-9, None).unwrap();
+    assert!(
+        (fci_hehp.energies_total[0] - (-2.82713)).abs() < 5e-5,
+        "Contracted cc-pVTZ HeH+ B=1.0: got {:.6}",
+        fci_hehp.energies_total[0]
+    );
+}
+
+#[test]
+fn test_lange_2012_and_furness_2015_perpendicular_paramagnetic_h2() {
+    // Furness et al. (2015) Table III: H2 ^3Sigma_u^+ (Ms = -1: n_alpha=0, n_beta=2)
+    // perpendicular to B = 1.0 B0 (atoms along x-axis so London phases are maximally active!):
+    //   FCI: R_e = 2.578 a0, D_e = 4.554 mE_h; UHF: R_e = 2.708 a0, D_e = 2.340 mE_h.
+    // Note: H has no core shell, so aug-cc-pCVTZ == aug-cc-pVTZ for H!
+    let field_1 = MagneticField::along_z(1.0);
+    let h_atom = vec![Nucleus::new(1, [0.0, 0.0, 0.0])];
+    let b_h1 = BasisSet::build(&h_atom, "un-aug-cc-pvtz", &field_1, AngularBasis::Cartesian).unwrap();
+    let i_h1 = compute_molecular_integrals(&b_h1, &h_atom, &field_1, 1e-14);
+    let fci_h1 = run_fci(&i_h1, 0, 1, &field_1, 1, 1e-9, None).unwrap();
+    let e_2h_b1 = 2.0 * fci_h1.energies_total[0];
+
+    let r_fci = 2.578;
+    let h2_perp = vec![
+        Nucleus::new(1, [-0.5 * r_fci, 0.0, 0.0]),
+        Nucleus::new(1, [0.5 * r_fci, 0.0, 0.0]),
+    ];
+    let b_h2 = BasisSet::build(&h2_perp, "un-aug-cc-pvtz", &field_1, AngularBasis::Cartesian).unwrap();
+    let i_h2 = compute_molecular_integrals(&b_h2, &h2_perp, &field_1, 1e-14);
+    let fci_h2 = run_fci(&i_h2, 0, 2, &field_1, 1, 1e-9, None).unwrap();
+    let de_fci_meh = (e_2h_b1 - fci_h2.energies_total[0]) * 1000.0;
+    assert!(
+        (de_fci_meh - 4.554).abs() < 0.02,
+        "Triplet H2 perp B=1.0 FCI D_e got {de_fci_meh:.4} mE_h vs 4.554 mE_h"
+    );
+
+    let r_uhf = 2.708;
+    let h2_uhf = vec![
+        Nucleus::new(1, [-0.5 * r_uhf, 0.0, 0.0]),
+        Nucleus::new(1, [0.5 * r_uhf, 0.0, 0.0]),
+    ];
+    let b_uhf = BasisSet::build(&h2_uhf, "un-aug-cc-pvtz", &field_1, AngularBasis::Cartesian).unwrap();
+    let i_uhf = compute_molecular_integrals(&b_uhf, &h2_uhf, &field_1, 1e-14);
+    let uhf_res = run_uhf(&i_uhf, 0, 2, &field_1, &ScfOptions::default()).unwrap();
+    let de_uhf_meh = (e_2h_b1 - uhf_res.energy_total) * 1000.0;
+    assert!(
+        (de_uhf_meh - 2.340).abs() < 0.02,
+        "Triplet H2 perp B=1.0 UHF D_e got {de_uhf_meh:.4} mE_h vs 2.340 mE_h"
+    );
+
+    // Lange et al. (Science 337:327, 2012): B = 2.25 B0, R_e = 92 pm, D_e = 38 kJ/mol,
+    // AND kinetic energy lowering drives the minimum (Delta T_mag < 0 while Delta V_el > 0)!
+    let field_225 = MagneticField::along_z(2.25);
+    let b_h_225 = BasisSet::build(&h_atom, "un-aug-cc-pvtz", &field_225, AngularBasis::Cartesian).unwrap();
+    let i_h_225 = compute_molecular_integrals(&b_h_225, &h_atom, &field_225, 1e-14);
+    let fci_h_225 = run_fci(&i_h_225, 0, 1, &field_225, 1, 1e-9, None).unwrap();
+
+    let r_92pm = 92.0 / BOHR_TO_PM;
+    let h2_225 = vec![
+        Nucleus::new(1, [-0.5 * r_92pm, 0.0, 0.0]),
+        Nucleus::new(1, [0.5 * r_92pm, 0.0, 0.0]),
+    ];
+    let b_h2_225 = BasisSet::build(&h2_225, "un-aug-cc-pvtz", &field_225, AngularBasis::Cartesian).unwrap();
+    let i_h2_225 = compute_molecular_integrals(&b_h2_225, &h2_225, &field_225, 1e-14);
+    let fci_h2_225 = run_fci(&i_h2_225, 0, 2, &field_225, 1, 1e-9, None).unwrap();
+
+    let de_kj = (2.0 * fci_h_225.energies_total[0] - fci_h2_225.energies_total[0]) * HARTREE_TO_KJMOL;
+    let delta_kin_kj = (fci_h2_225.ground_kinetic_mag - 2.0 * fci_h_225.ground_kinetic_mag) * HARTREE_TO_KJMOL;
+    assert!(
+        (de_kj - 38.0).abs() < 1.0,
+        "Lange 2012 triplet H2 B=2.25 D_e got {de_kj:.2} kJ/mol vs 38 kJ/mol"
+    );
+    assert!(
+        delta_kin_kj < -de_kj,
+        "Expected paramagnetic kinetic energy lowering to drive bonding, got delta_kin={delta_kin_kj:.2} kJ/mol"
+    );
+}
+
+#[test]
+fn test_austad_2020_helium_atom_and_quintet_he2_at_b1() {
+    // Austad et al. (2020) Table IV (FCI / Lu-aug-cc-pVTZ spherical at B = 1.0 B0):
+    //   He(1^1S_0, Ms=0):  -2.726992 E_h
+    //   He(2^3P_{-1}, Ms=-1): -2.917684 E_h (global atomic ground state at B = 1.0 B0!)
+    //   Quintet He2 (^5A_g, Ms=-2, theta=90 deg, R = 3.620 a0): E_min = -5.855142 E_h, E_dis = 0.019774 E_h
+    let field = MagneticField::along_z(1.0);
+    let he1 = vec![Nucleus::new(2, [0.0, 0.0, 0.0])];
+    let b_he1 = BasisSet::build(&he1, "un-aug-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+    let i_he1 = compute_molecular_integrals(&b_he1, &he1, &field, 1e-14);
+
+    let he_singlet = run_fci(&i_he1, 1, 1, &field, 1, 1e-9, None).unwrap();
+    let he_triplet = run_fci(&i_he1, 0, 2, &field, 1, 1e-9, None).unwrap();
+    assert!(
+        (he_singlet.energies_total[0] - (-2.726992)).abs() < 5e-6,
+        "He 1^1S_0 got {:.6} vs -2.726992",
+        he_singlet.energies_total[0]
+    );
+    assert!(
+        (he_triplet.energies_total[0] - (-2.917684)).abs() < 3e-5,
+        "He 2^3P_-1 got {:.6} vs -2.917684",
+        he_triplet.energies_total[0]
+    );
+
+    let r_eq = 3.620;
+    let he2 = vec![
+        Nucleus::new(2, [-0.5 * r_eq, 0.0, 0.0]),
+        Nucleus::new(2, [0.5 * r_eq, 0.0, 0.0]),
+    ];
+    let b_he2 = BasisSet::build(&he2, "un-aug-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+    let i_he2 = compute_molecular_integrals(&b_he2, &he2, &field, 1e-14);
+    let fci_he2 = run_fci(&i_he2, 0, 4, &field, 1, 1e-9, None).unwrap();
+    assert!(
+        (fci_he2.energies_total[0] - (-5.855142)).abs() < 3e-5,
+        "Quintet He2 5A_g B=1.0 got {:.6} vs -5.855142",
+        fci_he2.energies_total[0]
+    );
+}

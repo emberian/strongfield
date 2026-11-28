@@ -90,7 +90,7 @@ pub struct GHFResult {
 /// satisfying $\mathbf{X}^\dagger \mathbf{S} \mathbf{X} = \mathbf{I}_{N_{\text{mo}}}$, discarding
 /// overlap eigenvalues below `thresh`.
 pub fn canonical_orthogonalizer(s: &DMatrix<Complex64>, thresh: f64) -> DMatrix<Complex64> {
-    let eig = s.clone().symmetric_eigen();
+    let eig = crate::linalg::eigh(s);
     let mut kept = Vec::new();
     for (k, &val) in eig.eigenvalues.iter().enumerate() {
         if val > thresh {
@@ -281,7 +281,7 @@ fn solve_generalized_fock(
 ) -> (Vec<f64>, DMatrix<Complex64>) {
     let f_prime = x_orth.adjoint() * fock * x_orth;
     let f_herm = (&f_prime + f_prime.adjoint()) * Complex64::new(0.5, 0.0);
-    let eig = f_herm.symmetric_eigen();
+    let eig = crate::linalg::eigh(&f_herm);
     let n_mo = x_orth.ncols();
     let mut order: Vec<usize> = (0..n_mo).collect();
     order.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());

@@ -13,6 +13,8 @@
 
 use crate::basis::MagneticField;
 use crate::integrals::MolecularIntegrals;
+use crate::davidson::{davidson_hermitian, hermiticity_defect, DavidsonOptions};
+use crate::linalg::eigh;
 use crate::scf::canonical_orthogonalizer;
 use nalgebra::DMatrix;
 use num_complex::Complex64;
@@ -26,13 +28,44 @@ pub struct FciResult {
     pub n_det: usize,
     pub n_mo: usize,
     pub iterations: usize,
+    /// True when every requested root has `residual_norms[r] <= residual_tol`.
     pub converged: bool,
+    /// `||H x - E x||_2` in Hartree for each returned root, from a fresh application of H.
+    pub residual_norms: Vec<f64>,
+    pub residual_tol: f64,
     /// Decomposition of ground-state spatial electronic energy into exact FCI kinetic+magnetic
     /// $\langle \Psi | \hat{T}(\mathbf{B}) | \Psi \rangle$ and electrostatic
     /// $\langle \Psi | \hat{V}_{ne} + \hat{V}_{ee} | \Psi \rangle + E_{nn}$
     /// (verifies Lange et al. 2012's kinetic-energy mechanism of paramagnetic bonding!).
     pub ground_kinetic_mag: f64,
     pub ground_electrostatic_total: f64,
+    /// Ground-state CI vector in the requested (n_alpha, n_beta) determinant basis,
+    /// alpha-string-major: `ground_ci[i_a * det_beta.len() + i_b]`.
+    pub ground_ci: Vec<Complex64>,
+    /// All returned roots in the same layout as `ground_ci`.
+    pub ci_vectors: Vec<Vec<Complex64>>,
+    /// Occupied-orbital bitstrings of the alpha and beta determinant strings.
+    pub det_alpha: Vec<u128>,
+    pub det_beta: Vec<u128>,
+    /// MO coefficients used for the AO-to-MO transform.
+    pub mo_coeffs: DMatrix<Complex64>,
+}
+
+/// Davidson controls for [`run_fci_with`].
+#[derive(Debug, Clone)]
+pub struct FciOptions {
+    /// Residual 2-norm in Hartree below which a root counts as converged. The energy
+    /// error of a root with residual r is at most r^2 / gap.
+    pub residual_tol: f64,
+    pub max_iter: usize,
+    /// 0 picks `10 * n_roots + 36`.
+    pub max_subspace: usize,
+}
+
+impl Default for FciOptions {
+    fn default() -> Self {
+        Self { residual_tol: 1e-8, max_iter: 400, max_subspace: 0 }
+    }
 }
 
 /// Orthonormal MO-transformed 1-electron and 2-electron complex integrals.
@@ -284,6 +317,23 @@ pub fn run_fci(
     lindep_thresh: f64,
     c_mo_opt: Option<&DMatrix<Complex64>>,
 ) -> Result<FciResult, String> {
+    run_fci_with(ints, n_alpha, n_beta, field, n_roots, lindep_thresh, c_mo_opt, &FciOptions::default())
+}
+
+/// [`run_fci`] with explicit Davidson controls.
+#[allow(clippy::too_many_arguments)]
+pub fn run_fci_with(
+    ints: &MolecularIntegrals,
+    n_alpha: usize,
+    n_beta: usize,
+    field: &MagneticField,
+    n_roots: usize,
+    lindep_thresh: f64,
+    c_mo_opt: Option<&DMatrix<Complex64>>,
+    opts: &FciOptions,
+) -> Result<FciResult, String> {
+    let trace = std::env::var_os("STRONGFIELD_FCI_TRACE").is_some();
+    let t_start = std::time::Instant::now();
     let x_owned;
     let c_mo = match c_mo_opt {
         Some(c) => c,
@@ -297,14 +347,7 @@ pub fn run_fci(
             let diag_in_x = |op: &DMatrix<Complex64>| -> DMatrix<Complex64> {
                 let op_ortho = x.adjoint() * op * &x;
                 let op_herm = (&op_ortho + op_ortho.adjoint()) * Complex64::new(0.5, 0.0);
-                let eig = op_herm.symmetric_eigen();
-                let mut ord: Vec<usize> = (0..k_mo).collect();
-                ord.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
-                let mut u_ord = DMatrix::zeros(k_mo, k_mo);
-                for (new_col, &old_col) in ord.iter().enumerate() {
-                    u_ord.set_column(new_col, &eig.eigenvectors.column(old_col));
-                }
-                &x * u_ord
+                &x * eigh(&op_herm).eigenvectors
             };
             let mut c_cur = diag_in_x(&ints.h_core);
             let n_tot = n_alpha + n_beta;
@@ -319,7 +362,7 @@ pub fn run_fci(
                 };
                 let mut p_a = occ_density(&c_cur, n_alpha);
                 let mut p_b = occ_density(&c_cur, n_beta);
-                for step in 0..24 {
+                for step in 0..10 {
                     let p_tot = &p_a + &p_b;
                     let (j_tot, _) = crate::scf::build_jk_matrices(ints, &p_tot);
                     let k_weighted = if n_alpha == n_beta {
@@ -347,7 +390,7 @@ pub fn run_fci(
                     p_a = &p_a * Complex64::new(1.0 - mix, 0.0) + &na_p * Complex64::new(mix, 0.0);
                     p_b = &p_b * Complex64::new(1.0 - mix, 0.0) + &nb_p * Complex64::new(mix, 0.0);
                     c_cur = c_next;
-                    if dp < 1e-8 {
+                    if dp < 1e-5 {
                         break;
                     }
                 }
@@ -363,8 +406,10 @@ pub fn run_fci(
     if n_alpha > k_check || n_beta > k_check {
         return Err(format!("(n_alpha={n_alpha}, n_beta={n_beta}) > n_mo={k_check}"));
     }
+    let t_orb = t_start.elapsed().as_secs_f64();
     let mo = transform_ao_to_mo(ints, c_mo);
     let m = mo.n_mo;
+    let t_tr = t_start.elapsed().as_secs_f64();
 
     // Spatial Hamiltonian H_spatial is 100% symmetric under alpha <-> beta spin interchange!
     // Always place the larger spin-string sector in the outer `alpha` index so `out.par_chunks_mut(nb_str)`
@@ -752,6 +797,26 @@ pub fn run_fci(
         out
     };
 
+    // Internal layout is major-sector-first; callers get alpha-string-major.
+    let swapped = n_alpha < n_beta;
+    let (det_alpha, det_beta) = if swapped {
+        (str_b.clone(), str_a.clone())
+    } else {
+        (str_a.clone(), str_b.clone())
+    };
+    let to_requested = |work: &[Complex64]| -> Vec<Complex64> {
+        if !swapped {
+            return work.to_vec();
+        }
+        let mut out = vec![Complex64::new(0.0, 0.0); n_det];
+        for i_beta in 0..na_str {
+            for i_alpha in 0..nb_str {
+                out[i_alpha * na_str + i_beta] = work[i_beta * nb_str + i_alpha];
+            }
+        }
+        out
+    };
+
     let b_mag = field.magnitude();
     let e_spin_zeeman = 0.25 * field.g_spin * b_mag * ((n_alpha as f64) - (n_beta as f64));
     let k_roots = n_roots.min(n_det).max(1);
@@ -769,9 +834,8 @@ pub fn run_fci(
             }
         }
         let h_herm = (&h_dense + h_dense.adjoint()) * Complex64::new(0.5, 0.0);
-        let eig = h_herm.symmetric_eigen();
-        let mut order: Vec<usize> = (0..n_det).collect();
-        order.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
+        let eig = eigh(&h_herm);
+        let order: Vec<usize> = (0..n_det).collect();
 
         let mut energies_elec = Vec::with_capacity(k_roots);
         let mut energies_total = Vec::with_capacity(k_roots);
@@ -799,177 +863,80 @@ pub fn run_fci(
             n_mo: m,
             iterations: 1,
             converged: true,
+            residual_norms: vec![0.0; k_roots],
+            residual_tol: opts.residual_tol,
             ground_kinetic_mag: gs_kin,
             ground_electrostatic_total: gs_electrostatic,
+            ground_ci: to_requested(&gs_vec),
+            ci_vectors: order
+                .iter()
+                .take(k_roots)
+                .map(|&idx| {
+                    let col: Vec<Complex64> = (0..n_det).map(|r| eig.eigenvectors[(r, idx)]).collect();
+                    to_requested(&col)
+                })
+                .collect(),
+            det_alpha,
+            det_beta,
+            mo_coeffs: c_mo.clone(),
         });
     }
 
-    // Large determinant spaces: Preconditioned Complex Hermitian Block-Davidson Solver
+    // Large determinant spaces: block Davidson (src/davidson.rs), seeded with the lowest
+    // diagonal determinants. The first seed carries a small energy-weighted admixture of
+    // every other determinant so that no symmetry sector has exactly zero weight.
     let mut diag_order: Vec<usize> = (0..n_det).collect();
     diag_order.sort_by(|&a, &b| diag[a].partial_cmp(&diag[b]).unwrap());
-
-    let n_init = (k_roots + 4).max(k_roots).min(n_det);
-    let max_sub = (k_roots * 10 + 36).max(n_init + k_roots).min(n_det);
-    let mut v_vecs: Vec<Vec<Complex64>> = Vec::with_capacity(max_sub);
-    let mut w_vecs: Vec<Vec<Complex64>> = Vec::with_capacity(max_sub);
-
+    let n_init = (k_roots + 4).min(n_det);
     let e0_diag = diag[diag_order[0]];
-    let seed_scale = 1e-7 / (n_det as f64).sqrt().max(1.0);
+    let seed_scale = 1e-3 / (n_det as f64).sqrt();
+    let mut guesses: Vec<Vec<Complex64>> = Vec::with_capacity(n_init);
     for j in 0..n_init {
         let mut v = vec![Complex64::new(0.0, 0.0); n_det];
         v[diag_order[j]] = Complex64::new(1.0, 0.0);
-        // Energy-denominator-weighted symmetry-spanning perturbation across all determinants:
-        // guarantees strictly nonzero projection on every symmetry sector (preventing invariant-subspace
-        // false convergence) without amplifying +500 Eh core excitations into O(1) H*v noise!
         if j == 0 {
             for d_idx in 0..n_det {
                 if d_idx != diag_order[0] {
                     let ph = ((d_idx as u64).wrapping_mul(2_654_435_761) & 0xFFFF) as f64 / 65536.0;
                     let ang = std::f64::consts::TAU * ph;
-                    let denom = 1.0 + (diag[d_idx] - e0_diag).max(0.0);
-                    let amp = seed_scale / denom;
+                    let amp = seed_scale / (1.0 + (diag[d_idx] - e0_diag).max(0.0));
                     v[d_idx] = Complex64::new(amp * ang.cos(), amp * ang.sin());
                 }
             }
-            normalize_vec(&mut v);
-        } else {
-            gram_schmidt(&mut v, &v_vecs);
-            normalize_vec(&mut v);
         }
-        let w = sigma_apply(&v, &k_mo, true);
-        v_vecs.push(v);
-        w_vecs.push(w);
+        guesses.push(v);
+    }
+    let dav_opts = DavidsonOptions {
+        n_roots: k_roots,
+        tol: opts.residual_tol,
+        max_iter: opts.max_iter,
+        max_subspace: if opts.max_subspace > 0 { opts.max_subspace } else { k_roots * 10 + 36 },
+    };
+    let t_setup = t_start.elapsed().as_secs_f64();
+    let dav = davidson_hermitian(n_det, |x| sigma_apply(x, &k_mo, true), &diag, guesses, &dav_opts);
+    if trace {
+        eprintln!(
+            "[fci] seconds: orbitals {t_orb:.3}, transform {:.3}, tables+diag {:.3}, davidson {:.3}",
+            t_tr - t_orb, t_setup - t_tr, t_start.elapsed().as_secs_f64() - t_setup
+        );
+        let herm = hermiticity_defect(n_det, |x| sigma_apply(x, &k_mo, true));
+        eprintln!(
+            "[fci] n_det={n_det} it={} matvec={} conv={} res={:?} herm_defect={herm:.2e} history={:?}",
+            dav.iterations, dav.n_matvec, dav.converged, dav.residuals, dav.history
+        );
     }
 
-    let mut converged = false;
-    let mut it_used = 0;
-    let mut ritz_vals = vec![0.0_f64; k_roots];
-    let mut ritz_vecs: Vec<Vec<Complex64>> = vec![vec![]; k_roots];
-    let mut prev_ritz_vecs: Vec<Vec<Complex64>> = Vec::new();
-
-    for iter in 1..=240 {
-        it_used = iter;
-        let sub_dim = v_vecs.len();
-        let mut h_sub = DMatrix::zeros(sub_dim, sub_dim);
-        for i in 0..sub_dim {
-            for j in i..sub_dim {
-                let hij = inner_prod(&v_vecs[i], &w_vecs[j]);
-                h_sub[(i, j)] = hij;
-                if i != j {
-                    h_sub[(j, i)] = hij.conj();
-                } else {
-                    h_sub[(i, i)] = Complex64::new(hij.re, 0.0);
-                }
-            }
-        }
-        let eig = h_sub.symmetric_eigen();
-        let mut ord: Vec<usize> = (0..sub_dim).collect();
-        ord.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
-
-        let mut max_res = 0.0_f64;
-        let mut new_candidates: Vec<Vec<Complex64>> = Vec::new();
-        let old_ritz_vecs = ritz_vecs.clone();
-
-        for r in 0..k_roots {
-            let col = ord[r];
-            let theta = eig.eigenvalues[col];
-            ritz_vals[r] = theta;
-
-            let mut psi = vec![Complex64::new(0.0, 0.0); n_det];
-            let mut h_psi = vec![Complex64::new(0.0, 0.0); n_det];
-            for s in 0..sub_dim {
-                let c = eig.eigenvectors[(s, col)];
-                for d in 0..n_det {
-                    psi[d] += c * v_vecs[s][d];
-                    h_psi[d] += c * w_vecs[s][d];
-                }
-            }
-
-            let mut res = vec![Complex64::new(0.0, 0.0); n_det];
-            let mut res_norm_sq = 0.0;
-            for d in 0..n_det {
-                let r_d = h_psi[d] - psi[d] * theta;
-                res_norm_sq += r_d.norm_sqr();
-                res[d] = r_d;
-            }
-            let res_norm = res_norm_sq.sqrt();
-            max_res = max_res.max(res_norm);
-            ritz_vecs[r] = psi;
-
-            if res_norm > 1e-9 {
-                // Jacobi-Davidson / Olsen diagonal preconditioner
-                for d in 0..n_det {
-                    let denom = diag[d] - theta;
-                    let safe = if denom.abs() < 1e-4 {
-                        1e-4_f64.copysign(if denom >= 0.0 { 1.0 } else { -1.0 })
-                    } else {
-                        denom
-                    };
-                    res[d] /= -safe;
-                }
-                new_candidates.push(res);
-            }
-        }
-
-        if max_res < 1e-9 {
-            converged = true;
-            break;
-        }
-
-        // Davidson–Liu / Olsen 2-vector CG secant restart per root: recompute exact H*v on the
-        // orthonormalized restart vectors so dividing small secant steps by ||dv|| never amplifies
-        // O(eps_mach * ||H||) core-excitation roundoff into phantom residual floors!
-        if v_vecs.len() + new_candidates.len() > max_sub {
-            let mut next_v: Vec<Vec<Complex64>> = Vec::with_capacity(max_sub);
-            let mut next_w: Vec<Vec<Complex64>> = Vec::with_capacity(max_sub);
-            for r in 0..k_roots {
-                let mut vk = ritz_vecs[r].clone();
-                gram_schmidt(&mut vk, &next_v);
-                gram_schmidt(&mut vk, &next_v);
-                if normalize_vec(&mut vk) > 1e-12 {
-                    let wk = sigma_apply(&vk, &k_mo, true);
-                    next_v.push(vk);
-                    next_w.push(wk);
-                }
-            }
-            for r in 0..prev_ritz_vecs.len() {
-                if !prev_ritz_vecs[r].is_empty() && next_v.len() + new_candidates.len() < max_sub {
-                    let mut vk = prev_ritz_vecs[r].clone();
-                    gram_schmidt(&mut vk, &next_v);
-                    gram_schmidt(&mut vk, &next_v);
-                    if normalize_vec(&mut vk) > 1e-7 {
-                        let wk = sigma_apply(&vk, &k_mo, true);
-                        next_v.push(vk);
-                        next_w.push(wk);
-                    }
-                }
-            }
-            v_vecs = next_v;
-            w_vecs = next_w;
-        }
-        prev_ritz_vecs = old_ritz_vecs;
-
-        for mut cand in new_candidates {
-            gram_schmidt(&mut cand, &v_vecs);
-            gram_schmidt(&mut cand, &v_vecs); // double pass for complex numerical orthogonality
-            if normalize_vec(&mut cand) > 1e-9 && v_vecs.len() < max_sub {
-                let w = sigma_apply(&cand, &k_mo, true);
-                v_vecs.push(cand);
-                w_vecs.push(w);
-            }
-        }
-    }
-
-    let t_sigma = sigma_apply(&ritz_vecs[0], &mo.t_mo, false);
-    let gs_kin: f64 = ritz_vecs[0]
+    let t_sigma = sigma_apply(&dav.vectors[0], &mo.t_mo, false);
+    let gs_kin: f64 = dav.vectors[0]
         .iter()
         .zip(t_sigma.iter())
         .map(|(a, b)| (a.conj() * (*b)).re)
         .sum();
-    let gs_electrostatic = (ritz_vals[0] - gs_kin) + ints.e_nuc;
+    let gs_electrostatic = (dav.values[0] - gs_kin) + ints.e_nuc;
 
-    let energies_elec: Vec<f64> = ritz_vals.iter().map(|&e| e + e_spin_zeeman).collect();
+    let energies_elec: Vec<f64> = dav.values.iter().map(|&e| e + e_spin_zeeman).collect();
     let energies_total: Vec<f64> = energies_elec.iter().map(|&e| e + ints.e_nuc).collect();
+    let ci_vectors: Vec<Vec<Complex64>> = dav.vectors.iter().map(|v| to_requested(v)).collect();
 
     Ok(FciResult {
         energies_total,
@@ -977,38 +944,18 @@ pub fn run_fci(
         energy_spin_zeeman: e_spin_zeeman,
         n_det,
         n_mo: m,
-        iterations: it_used,
-        converged,
+        iterations: dav.iterations,
+        converged: dav.converged,
+        residual_norms: dav.residuals,
+        residual_tol: opts.residual_tol,
         ground_kinetic_mag: gs_kin,
         ground_electrostatic_total: gs_electrostatic,
+        ground_ci: ci_vectors[0].clone(),
+        ci_vectors,
+        det_alpha,
+        det_beta,
+        mo_coeffs: c_mo.clone(),
     })
-}
-
-#[inline]
-fn inner_prod(a: &[Complex64], b: &[Complex64]) -> Complex64 {
-    a.iter()
-        .zip(b.iter())
-        .fold(Complex64::new(0.0, 0.0), |acc, (x, y)| acc + x.conj() * (*y))
-}
-
-fn gram_schmidt(v: &mut [Complex64], basis: &[Vec<Complex64>]) {
-    for b in basis {
-        let proj = inner_prod(b, v);
-        for (vi, bi) in v.iter_mut().zip(b.iter()) {
-            *vi -= proj * (*bi);
-        }
-    }
-}
-
-fn normalize_vec(v: &mut [Complex64]) -> f64 {
-    let norm = v.iter().map(|z| z.norm_sqr()).sum::<f64>().sqrt();
-    if norm > 1e-15 {
-        let inv = 1.0 / norm;
-        for vi in v.iter_mut() {
-            *vi *= inv;
-        }
-    }
-    norm
 }
 
 #[cfg(test)]

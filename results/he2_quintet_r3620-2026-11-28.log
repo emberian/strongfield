@@ -1,0 +1,5 @@
+[fci] n_det=367290 it=11 matvec=39 conv=true res=[2.0660138718593313e-9, 1.6236486693220055e-9, 1.9078190769391656e-9] herm_defect=4.00e-18 
+R=3.620 n_ao=56 n_mo=56 n_det=367290 UHF=-5.84147461 conv=true it=11 t=839.1s
+   root 0: E=-5.854894082 residual=2.07e-9
+   root 1: E=-5.624506891 residual=1.62e-9
+   root 2: E=-5.607330053 residual=1.91e-9

@@ -6,6 +6,7 @@ description = "Non-perturbative electronic structure, reaction barriers, and Lan
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+faer = "0.24"
 nalgebra = "0.33"
 num-complex = "0.4"
 libm = "0.2"

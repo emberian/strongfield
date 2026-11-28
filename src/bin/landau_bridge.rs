@@ -66,17 +66,20 @@ fn atom(b: f64) -> Result<Value, String> {
     }
     Ok(json!(rows))
 }
+/// Both comparison values are variational upper bounds to the exact energy
+/// at the tabulated separation: the trial function of Lopez Vieyra and
+/// Turbiner (their E_b in Ry) and `scripts/h2plus_london_gaussians.py`.
 fn ion(b: f64, theta: i32) -> Result<Value, String> {
-    let (r, eb) = match (b as i32, theta) {
-        (1, 0) => (1.752, 1.94991),
-        (1, 45) => (1.667, 1.918494),
-        (1, 90) => (1.635, 1.89911),
-        (10, 0) => (0.957, 4.34976),
-        (10, 45) => (0.812, 3.97670),
-        (10, 90) => (0.772, 3.76830),
-        (100, 0) => (0.448, 10.2904),
-        (100, 45) => (0.337, 8.29520),
-        (100, 90) => (0.320, 7.26543),
+    let (r, eb, gaussians) = match (b as i32, theta) {
+        (1, 0) => (1.752, 1.94991, -0.974988),
+        (1, 45) => (1.667, 1.918494, -0.962126),
+        (1, 90) => (1.635, 1.89911, -0.950511),
+        (10, 0) => (0.957, 4.34976, -2.174986),
+        (10, 45) => (0.812, 3.97670, -2.009217),
+        (10, 90) => (0.772, 3.76830, -1.888334),
+        (100, 0) => (0.448, 10.2904, -5.146079),
+        (100, 45) => (0.337, 8.29520, -4.196150),
+        (100, 90) => (0.320, 7.26543, -3.656674),
         _ => return Err("unknown ion case".into()),
     };
     let nuclei = dimer(r, theta);
@@ -100,7 +103,7 @@ fn ion(b: f64, theta: i32) -> Result<Value, String> {
         let h = OneBody::new(cfg, &nuclei)?;
         let sol = h.lowest(None, 2e-8)?;
         rows.push(json!({"basis":cfg,"theta_deg":theta,"r_bohr":r,"energy_ha":sol.energy+h.nuclear_energy-b/2.,
-            "reference_ha":-eb/2.,"residual_ha":sol.residual}));
+            "trial_function_bound_ha":-eb/2.,"london_gaussian_bound_ha":gaussians,"residual_ha":sol.residual}));
     }
     Ok(json!(rows))
 }

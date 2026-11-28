@@ -546,6 +546,88 @@ mod tests {
         let e = h.lowest(None, 1e-9).unwrap();
         assert!((e.energy - dense.symmetric_eigen().eigenvalues.min()).abs() < 1e-10);
     }
+    fn spin_down(basis: Basis, nuclei: &[Nucleus]) -> f64 {
+        let h = OneBody::new(basis, nuclei).unwrap();
+        h.lowest(None, 1e-9).unwrap().energy + h.nuclear_energy - basis.b / 2.
+    }
+    fn at_ten(n_max: usize, m: i32, nz: usize) -> Basis {
+        Basis {
+            b: 10.,
+            n_max,
+            m_min: -m,
+            m_max: m,
+            nz,
+            length: 12.,
+        }
+    }
+    /// A magnetic translation maps the atom on the axis to the atom anywhere
+    /// else, so the displaced energy is the same eigenvalue and, in a finite
+    /// basis, an upper bound to it.
+    #[test]
+    fn displaced_atom_keeps_its_energy() {
+        // Kravchenko, Liberman and Johansson, spin-down 1s0 at 10 B0.
+        let exact = -1.747797163714;
+        let on = spin_down(at_ten(7, 0, 60), &[Nucleus::new(1, [0.; 3])]);
+        assert!(on > exact && on - exact < 5e-3, "on-axis atom {on}");
+        let wide = at_ten(7, 6, 60);
+        let (s, c) = 1f64.sin_cos();
+        let east = spin_down(wide, &[Nucleus::new(1, [0.4, 0., 0.])]);
+        let west = spin_down(wide, &[Nucleus::new(1, [-0.4, 0., 0.])]);
+        let turned = spin_down(wide, &[Nucleus::new(1, [0.4 * c, 0.4 * s, 0.])]);
+        let lifted = spin_down(wide, &[Nucleus::new(1, [0.4 * c, 0.4 * s, 0.3])]);
+        let near = spin_down(wide, &[Nucleus::new(1, [0.2, 0., 0.])]);
+        for e in [east, west, turned, lifted, near] {
+            assert!(e > exact, "displaced atom {e} is below the exact energy");
+            assert!((e - on).abs() < 1e-3, "displaced atom {e}, on-axis {on}");
+        }
+        assert!((east - west).abs() < 1e-8 && (east - turned).abs() < 1e-8);
+        assert!((east - lifted).abs() < 1e-4, "box offset {east} {lifted}");
+    }
+    /// The same parallel molecule on the axis and moved off it, and the same
+    /// perpendicular molecule at two azimuths.
+    #[test]
+    fn displaced_and_turned_ion_keeps_its_energy() {
+        let r = 0.957;
+        let pair = |x: f64, y: f64| {
+            [
+                Nucleus::new(1, [x, y, -r / 2.]),
+                Nucleus::new(1, [x, y, r / 2.]),
+            ]
+        };
+        let on = spin_down(at_ten(7, 0, 60), &pair(0., 0.));
+        let padded = spin_down(at_ten(7, 6, 60), &pair(0., 0.));
+        let moved = spin_down(at_ten(7, 6, 60), &pair(0.25, 0.15));
+        assert!((on - padded).abs() < 1e-8, "{on} {padded}");
+        assert!((on - moved).abs() < 1e-3, "{on} {moved}");
+        // Upper bound from London Gaussians at this separation, see the docs.
+        assert!(on > -2.174985 && moved > -2.174985, "{on} {moved}");
+        let r = 0.772;
+        let across = |phi: f64| {
+            let (s, c) = phi.sin_cos();
+            [-0.5, 0.5].map(|t| Nucleus::new(1, [t * r * c, t * r * s, 0.]))
+        };
+        let x = spin_down(at_ten(3, 3, 40), &across(0.));
+        let y = spin_down(at_ten(3, 3, 40), &across(PI / 2.));
+        let oblique = spin_down(at_ten(3, 3, 40), &across(0.7));
+        assert!(
+            (x - y).abs() < 1e-8 && (x - oblique).abs() < 1e-8,
+            "{x} {y} {oblique}"
+        );
+    }
+    /// The ion tilted by 45 degrees at 10 B0 and R = 0.812. Both comparison
+    /// values are upper bounds to the exact energy. This basis improves on the
+    /// trial function and, at this size, is 3.7 mEh short of the Gaussians.
+    #[test]
+    fn tilted_ion_between_two_upper_bounds() {
+        let r = 0.812;
+        let d = r * 0.5 * (0.5f64).sqrt();
+        let nuclei = [-1., 1.].map(|s| Nucleus::new(1, [s * d, 0., s * d]));
+        let e = spin_down(at_ten(7, 6, 60), &nuclei);
+        let trial_function = -1.98835; // Lopez Vieyra and Turbiner, Table II
+        let london_gaussians = -2.009217; // scripts/h2plus_london_gaussians.py
+        assert!(e < trial_function, "{e}");
+        assert!(e > london_gaussians && e - london_gaussians < 5e-3, "{e}");
+    }
 }
 
 /// A real meridional orbital of definite azimuth and z parity. Coefficients are

@@ -68,9 +68,29 @@ The many-electron surface uses unrestricted HF. Both the direct and exchange mat
 ## Reference conventions
 
 * Atomic $1s_0$ reference values are spin-down energies relative to the free-electron threshold. For the excited $2p_{-1}$ state, Liu et al. remove the linear orbital Zeeman term in their tabulated eigenvalue. Subtract $b/2$ for orbital angular momentum and $b/2$ for spin to compare Table 2 with a spin-down energy. [Kravchenko, Liberman & Johansson, Phys. Rev. A 54, 287 (1996)](https://doi.org/10.1103/PhysRevA.54.287) · [Liu et al., Tables 1–2](https://doi.org/10.1007/s11467-006-0045-5)
-* The ion calculations use the authors' tabulated equilibrium separation for each tilt. Their positive binding energy in Ry converts to the spin-down Born–Oppenheimer energy as $-E_b/2$ in Hartree. The $100 B_0$ perpendicular stationary molecule can lie above the separated H + p threshold. [López Vieyra & Turbiner, Tables I–III](https://arxiv.org/pdf/astro-ph/0212463)
+* The ion calculations use the equilibrium separation that López Vieyra & Turbiner tabulate for each tilt, with the tilt $\theta$ measured from the field. Their $E_b=B-E_T$ in Ry belongs to the spinless Hamiltonian, so the spin-down Born–Oppenheimer energy is $-E_b/2$ in Hartree. Each of their energies is a variational upper bound from one real trial function, with ten variational parameters for the parallel ion and fifteen when tilted, counting $R$ and two gauge parameters. For the parallel ion they report agreement with Wille's 500-term expansion to a relative $10^{-4}$–$10^{-5}$. At $45^\circ$ they had no other calculation to compare with, and the bound is much looser there (table below). The $100 B_0$ perpendicular stationary molecule can lie above the separated H + p threshold. [López Vieyra & Turbiner, Tables I–III](https://arxiv.org/pdf/astro-ph/0212463) · [Medel Cobaxin, Alijah & Turbiner, Table 1](https://arxiv.org/pdf/1409.6204)
 * The independent $10^{12}$ G hydrogen check uses $161$ eV from Lai's Table I. HelFEM's diatomic data compare axial HF states, with geometry, correlation level and angular symmetry specific to that study. Their reported Gaussian errors for H₂ at $10 B_0$ reach hundreds of kcal/mol for the triplet. The thousand-kcal/mol scale in that paper applies to heavier species. [Lai, Table I](https://doi.org/10.1103/RevModPhys.73.629) · [Lehtola, Dimitrova & Sundholm, Fig. 2 and Table 1](https://arxiv.org/pdf/1812.06274)
 * The perpendicular London comparators are $D_e=4.554\,\mathrm{m}E_h$ at $b=1,R=2.578\,a_0$ and about $38$ kJ/mol at $b=2.25,R=92$ pm. The dissociation threshold for the spin-down triplet is two spin-down H atoms. [Furness et al., Table III](https://arxiv.org/pdf/1505.07989) · [Lange et al., Science 337, 327 (2012)](https://doi.org/10.1126/science.1219703)
+
+### Tilted ion: three upper bounds
+
+The ion is one electron in a fixed linear basis, so every number in this table is an upper bound to the same exact energy, and the lowest entry in a row is the best bound. The second column is the trial-function bound above. At $B_0$ a later 13-parameter function of the same family gives $-0.974937$, $-0.959670$ and $-0.949532$ at separations within $0.005\,a_0$ of these. The third column is `scripts/h2plus_london_gaussians.py`: 108 anisotropic s-type London Gaussians on each proton and on five points of the line between them, with closed-form overlap and kinetic integrals and a one-dimensional quadrature for the attraction. It shares no code, gauge treatment or basis with `landau_full`. With the same exponents it gives the hydrogen atom $10^{-7}$, $1.3\times10^{-6}$ and $9\times10^{-6}\,E_h$ above the exact $1s_0$ energy at $1$, $10$ and $100\,B_0$, and going from five to seven centres changes the ion by at most $5\times10^{-5}\,E_h$. The last column is the largest basis in the `ion_*` checkpoints, $n\le12$, $|m|\le9$ ($m=0$ when parallel) and 80 sine modes.
+
+| $b$ | $\theta$ | $R/a_0$ | trial function | London Gaussians | Landau and sine |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0° | 1.752 | −0.974955 | −0.974988 | −0.964052 |
+| 1 | 45° | 1.667 | −0.959247 | −0.962126 | −0.952037 |
+| 1 | 90° | 1.635 | −0.949555 | −0.950511 | −0.941104 |
+| 10 | 0° | 0.957 | −2.174880 | −2.174986 | −2.172595 |
+| 10 | 45° | 0.812 | −1.988350 | −2.009217 | −2.007695 |
+| 10 | 90° | 0.772 | −1.884150 | −1.888334 | −1.886750 |
+| 100 | 0° | 0.448 | −5.145200 | −5.146079 | −5.144021 |
+| 100 | 45° | 0.337 | −4.147600 | −4.196150 | −4.195614 |
+| 100 | 90° | 0.320 | −3.632715 | −3.656674 | −3.655427 |
+
+The two basis-set calculations agree to $2.4\,\mathrm{m}E_h$ or better from $10 B_0$ up, with the Gaussians lower in every row. The trial function is within $1\,\mathrm{m}E_h$ of them for the parallel ion and above them by $3$, $21$ and $49\,\mathrm{m}E_h$ at $45^\circ$, and by $1$, $4$ and $24\,\mathrm{m}E_h$ at $90^\circ$, for $b=1$, $10$ and $100$. A Landau energy below the trial-function column is therefore expected for a tilted ion. At $B_0$ the single-centre Landau expansion is still $10\,\mathrm{m}E_h$ from the Gaussian bound. There the one-electron London FCI of this repository in the uncontracted aug-cc-pVTZ basis gives $-0.974463$, $-0.961713$ and $-0.950178$ at $0^\circ$, $45^\circ$ and $90^\circ$, also below the trial function for both tilted geometries.
+
+A magnetic translation carries a nucleus on the axis to any other position without changing the spectrum, and a rotation about the field does the same for the azimuth. The unit tests compare the hydrogen atom on the axis and displaced by up to $0.4\,a_0$, the parallel ion on and off the axis, and the perpendicular ion at three azimuths. The displaced atom stays above the exact energy and within $1\,\mathrm{m}E_h$ of the atom on the axis.
 
 The optional spin-down Kohn–Sham solver integrates the Medin–Lai local functional over the full density in cylindrical coordinates. It resolves the meridional plane with radial Gauss–Legendre and longitudinal midpoint quadratures and evaluates the azimuthal harmonics explicitly. The grid refinement parameter scales all three directions. Hermite interpolation of the exchange-correlation energy per electron in $\log n$ supplies a consistent density derivative. Higher radial channels enter the orbitals and Hartree potential while the local functional retains its lowest-Landau-level uniform-gas assumption. For $t\ge 10^{-4}$ the exchange integral uses the published integrand $\arctan(1/x)-(x/2)\log(1+x^{-2})$. [Medin & Lai, Eqs. 22–27](https://arxiv.org/pdf/astro-ph/0607166)
 
@@ -81,6 +101,7 @@ Run the unit tests and the ignored bridge study binary in release mode:
 ~~~sh
 cargo test --release --lib landau_full::
 cargo test --release --bin landau_bridge calculate -- --exact --ignored --nocapture
+uv run --with numpy --with scipy scripts/h2plus_london_gaussians.py
 ~~~
 
 The study checkpoints completed cases under `target/landau-bridge`. Set `LANDAU_CASE` to a case prefix to run a subset, or to `collect` to assemble completed cases into `results/landau_bridge_and_swap.json`. Field and angle are explicit in each result. The gap cuts include the spin-down $M=-1$ triplet at the parallel separations in Detmer et al. [Detmer, Schmelcher & Cederbaum, Table IV](https://arxiv.org/pdf/physics/9711003)

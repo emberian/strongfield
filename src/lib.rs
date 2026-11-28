@@ -8,5 +8,6 @@ pub mod fci;
 pub mod integrals;
 pub mod landau;
 pub mod monopole;
+pub mod reactions;
 pub mod scf;
 pub mod vibrations;

@@ -118,25 +118,76 @@ pub fn boys_scaled_into(n_max: usize, z: Complex64, out: &mut [Complex64]) -> Co
             let exp_neg_z = (-z).exp();
             let f0 = 0.5 * (PI.sqrt() - exp_neg_z * cf) / sqrt_z;
             out[0] = f0;
-            let inv_2z = Complex64::new(1.0, 0.0) / (2.0 * z);
+            let two_z = 2.0 * z;
             for n in 0..n_max {
-                out[n + 1] = (((2 * n + 1) as f64) * out[n] - exp_neg_z) * inv_2z;
+                out[n + 1] = (((2 * n + 1) as f64) * out[n] - exp_neg_z) / two_z;
             }
             return Complex64::new(0.0, 0.0);
         } else {
             // Intermediate Re(z) >= 0 (2.5 < |z| < max(30, 2*n_max+10)):
-            // Adaptive multi-panel 16-pt Gauss–Legendre on [0, 1] for F_n(z) directly.
-            // Number of uniform panels chosen so |z| * h^2 <= 2.0 (giving < 1e-16 truncation error).
-            let panels = (((abs_z / 2.0).sqrt().ceil() as usize).max(4)).min(32);
+            // Adaptive multi-panel 16-pt Gauss–Legendre on [0, 1] resolving quadratic phase,
+            // linear oscillation |Im(z)|, and high-order t^{2n} localization near t = 1.
+            let p_quad = ((abs_z / 2.0).sqrt().ceil() as usize).max(6);
+            let p_osc = ((z.im.abs() / 2.5).ceil() as usize) + (n_max / 8);
+            let panels = p_quad.max(p_osc).min(512);
             gl_integrate_right_half(n_max, z, panels, out);
             return Complex64::new(0.0, 0.0);
         }
     }
 
     // Case 3: Left half-plane Re(z) < 0 (strong magnetic fields / large |K_12|).
-    // Compute tilde_F_n(z) = e^z F_n(z) = \int_0^1 t^{2n} exp(z * (1 - t^2)) dt with shift = z.
-    // Since Re(z) < 0 and 1 - t^2 >= 0, |exp(z*(1 - t^2))| <= 1 everywhere on [0, 1]!
-    // Near t = 1, the integrand has decay scale dt ~ 1 / (2 |Re(z)|) and oscillation scale 1 / (2 |Im(z)|).
+    // Compute tilde_F_n(z) = e^z F_n(z) with shift = z.
+    if abs_z >= 36.0 && abs_z > (2 * n_max + 10) as f64 {
+        let w = (-z).sqrt(); // principal branch: Re(w) > 0
+        let s = if w.im >= 0.0 {
+            Complex64::new(w.im, -w.re) // -i * w
+        } else {
+            Complex64::new(-w.im, w.re) // +i * w
+        };
+        // Guard against Hermite-denominator poles of the finite Lentz continued fraction
+        // near the imaginary s-axis (which corresponds to the negative real z-axis!).
+        if s.re >= 3.0 {
+            let cf = erfc_scaled_cf(s);
+            let exp_z = if z.re > -700.0 {
+                z.exp()
+            } else {
+                Complex64::new(0.0, 0.0)
+            };
+            out[0] = (PI.sqrt() * exp_z - cf) / (2.0 * s);
+            let two_z = 2.0 * z;
+            for n in 0..n_max {
+                out[n + 1] = (((2 * n + 1) as f64) * out[n] - 1.0) / two_z;
+            }
+            return z;
+        } else if z.re <= -44.0 {
+            // Deep negative-real sector (|exp(z)| <= exp(-44) < 8e-20, |2z| >= 88):
+            // Pole-free endpoint Laplace asymptotic series tilde_F_0(z) = -(1/(2z)) \sum_{k>=0} (2k-1)!! / (-2z)^k!
+            let neg_two_z = -2.0 * z;
+            let mut sum = Complex64::new(1.0, 0.0);
+            let mut term = Complex64::new(1.0, 0.0);
+            for k in 1..=26 {
+                let next_term = term * (((2 * k - 1) as f64) / neg_two_z);
+                // Stop at superasymptotic minimum if terms ever start growing
+                if next_term.norm_sqr() > term.norm_sqr() {
+                    break;
+                }
+                term = next_term;
+                sum += term;
+                if term.norm_sqr() <= 1e-34 * sum.norm_sqr() {
+                    break;
+                }
+            }
+            out[0] = sum / neg_two_z;
+            let two_z = 2.0 * z;
+            for n in 0..n_max {
+                out[n + 1] = (((2 * n + 1) as f64) * out[n] - 1.0) / two_z;
+            }
+            return z;
+        }
+    }
+
+    // Moderate left half-plane (or negative-real sector -44 < Re(z) < 0 with s.re < 3.0):
+    // Since Re(z) < 0 and 1 - t^2 >= 0, |exp(z*(1 - t^2))| <= 1 everywhere on [0, 1].
     gl_integrate_left_half_scaled(n_max, z, out);
     z
 }
@@ -230,10 +281,10 @@ fn gl_integrate_left_half_scaled(n_max: usize, z: Complex64, out: &mut [Complex6
     let u_cut = (42.0 / neg_re).min(1.0); // u = 1 - t^2 in [0, u_cut], so t in [t_min, 1]
     let t_min = (1.0 - u_cut).max(0.0).sqrt();
 
-    // Subdivide [t_min, 1.0] into panels sized for both decay |Re(z)| and oscillation |Im(z)|.
-    let span = 1.0 - t_min;
-    let eff_freq = z.norm() * span * 2.0;
-    let panels = (((eff_freq / 3.0).ceil() as usize).max(6)).min(96);
+    // Subdivide [t_min, 1.0] into panels sized for decay |Re(z)|, oscillation |Im(z)|, and order n_max.
+    let span = (1.0 - t_min).max(1e-15);
+    let eff_freq = z.norm() * span * 2.0 + 0.5 * (n_max as f64) * span;
+    let panels = (((eff_freq / 2.5).ceil() as usize).max(8)).min(512);
     let h = span / (panels as f64);
     let half_h = 0.5 * h;
 
@@ -317,6 +368,8 @@ mod tests {
             Complex64::new(-0.01, 22.0),
             Complex64::new(-12.5, 8.3),
             Complex64::new(-35.0, 0.0),
+            Complex64::new(-36.686_612_696_144_79, 0.0),
+            Complex64::new(-45.0, 0.0),
             Complex64::new(-40.0, -25.0),
         ];
         for &z in &test_points {

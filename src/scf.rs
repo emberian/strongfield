@@ -745,10 +745,11 @@ pub fn run_ghf(
 
         let err_ao = &f2 * &p2 * &s2 - &s2 * &p2 * &f2;
         let err_orth = x2.adjoint() * err_ao * &x2;
+        let raw_err_norm = err_orth.iter().map(|z| z.norm_sqr()).sum::<f64>().sqrt();
         let (f_eff, err_norm) = if opts.use_diis {
             diis.push_and_extrapolate(&f2, err_orth)
         } else {
-            (f2.clone(), 0.0)
+            (f2.clone(), raw_err_norm)
         };
 
         let (new_eps, new_c) = solve_generalized_fock(&f_eff, &x2);
@@ -767,8 +768,6 @@ pub fn run_ghf(
             && dp < opts.density_tol
             && err_norm < opts.density_tol * 20.0
         {
-            p2 = new_p;
-            e_prev = e_elec;
             converged = true;
             break;
         }
@@ -781,12 +780,26 @@ pub fn run_ghf(
         e_prev = e_elec;
     }
 
-    let p_aa = p2.view((0, 0), (n, n)).into_owned();
-    let p_bb = p2.view((n, n), (n, n)).into_owned();
-    let p_ab = p2.view((0, n), (n, n)).into_owned();
-    let p_ba = p2.view((n, 0), (n, n)).into_owned();
+    // Evaluate final energy and spin expectations consistently on the returned spinor density p_final
+    let p_final = build_density(&c_sp, n_electrons, 1.0);
+    let p_aa = p_final.view((0, 0), (n, n)).into_owned();
+    let p_bb = p_final.view((n, n), (n, n)).into_owned();
+    let p_ab = p_final.view((0, n), (n, n)).into_owned();
+    let p_ba = p_final.view((n, 0), (n, n)).into_owned();
+    let (j_aa, k_aa) = build_jk_matrices(ints, &p_aa);
+    let (j_bb, k_bb) = build_jk_matrices(ints, &p_bb);
+    let (_, k_ab) = build_jk_matrices(ints, &p_ab);
+    let (_, k_ba) = build_jk_matrices(ints, &p_ba);
+    let j_tot = &j_aa + &j_bb;
+    let mut g_final = DMatrix::zeros(2 * n, 2 * n);
+    g_final.view_mut((0, 0), (n, n)).copy_from(&(&j_tot - &k_aa));
+    g_final.view_mut((n, n), (n, n)).copy_from(&(&j_tot - &k_bb));
+    g_final.view_mut((0, n), (n, n)).copy_from(&(-&k_ab));
+    g_final.view_mut((n, 0), (n, n)).copy_from(&(-&k_ba));
+    let e_final_elec = trace_prod_re(&p_final, &h2) + 0.5 * trace_prod_re(&p_final, &g_final);
+
     let sz = 0.5 * (trace_prod_re(&p_aa, &ints.overlap) - trace_prod_re(&p_bb, &ints.overlap));
-    // <Sx> = 0.5 Tr[(P_ab + P_ba) S], <Sy> = 0.5 Im Tr[(P_ba - P_ab) S] (check: Tr[P (sigma_y x S)] = Tr[P_ab (i S) + P_ba (-i S)] * 0.5)
+    // <Sx> = 0.5 Tr[(P_ab + P_ba) S], <Sy> = 0.5 Im Tr[(P_ba - P_ab) S]
     let mut tr_ab = Complex64::new(0.0, 0.0);
     let mut tr_ba = Complex64::new(0.0, 0.0);
     for mu in 0..n {
@@ -799,8 +812,8 @@ pub fn run_ghf(
     let sy = 0.5 * (Complex64::new(0.0, 1.0) * (tr_ab - tr_ba)).re;
 
     Ok(GHFResult {
-        energy_total: e_prev + ints.e_nuc,
-        energy_elec: e_prev,
+        energy_total: e_final_elec + ints.e_nuc,
+        energy_elec: e_final_elec,
         converged,
         iterations: it_used,
         n_elec: n_electrons,

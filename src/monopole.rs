@@ -113,20 +113,18 @@ pub fn solve_regulated_monopole_dirac_spectrum(
         CoreRegulator::Exponential { r_core_compton } => r_core_compton,
         CoreRegulator::UniformSphere { r_core_compton } => r_core_compton,
     };
+    let r_eff_max = r_max_compton
+        .max(4.0 * r_c)
+        .max(25.0 / zeta.abs().max(0.05));
     let r_scale = (0.05 * r_c).max(1e-6);
-    let a_map = (1.0 + r_max_compton / r_scale).ln();
+    let a_map = (1.0 + r_eff_max / r_scale).ln();
     let hs = 1.0 / ((n_grid + 1) as f64);
 
-    // G_i lives at integer nodes s_i = (i + 1) * hs (i = 0..n_grid-1),
-    // F_i lives at half-integer staggered nodes s_{i+1/2} = (i + 1.5) * hs (i = 0..n_grid-1)!
-    // With chi = r'(s)^{-1/2} * (G, F)? Even simpler: keep (u_G(s), u_F(s)) = sqrt(r'(s)) * (G(r(s)), F(r(s)))
-    // so \int dr (G^2 + F^2) = \int ds (u_G^2 + u_F^2)!
-    // Check: sqrt(r') d/dr (u / sqrt(r')) = (1 / r') d/ds u - (r'' / (2 (r')^2)) u.
-    // To guarantee EXACT Hermiticity without staggered metric drift, write d/dr -> (1/sqrt(r'(s))) d/ds (1/sqrt(r'(s))):
-    // Notice the symmetric operator A = B(s) (d/ds) B(s) where B(s) = [r'(s)]^{-1/2}!
-    // On staggered grid, (D u_F)_i = B(s_i) * (B(s_{i+1/2}) u_{F,i} - B(s_{i-1/2}) u_{F,i-1}) / hs,
-    // and its exact matrix transpose (-D^T u_G)_{i} = B(s_{i+1/2}) * (B(s_{i+1}) u_{G,i+1} - B(s_i) u_{G,i}) / hs!!
-    // THAT IS EXACTLY SYMMETRIC TO MACHINE PRECISION AND COMPLETELY FREE OF SPURIOUS MODES!!
+    // Staggered grid enforcing G(0) = 0 while leaving F(0.5 * hs) unconstrained:
+    //   F_i lives at half-integer s_f[i] = (i + 0.5) * hs  (i = 0..n_grid-1)
+    //   G_i lives at integer      s_g[i] = (i + 1.0) * hs  (i = 0..n_grid-1)
+    // Symmetric operator A = B(s) (d/ds) B(s) with B(s) = [r'(s)]^{-1/2} guarantees
+    // exact discrete symmetry H^T == H to machine precision and zero fermion doubling!
     let n = n_grid;
     let r_of = |s: f64| r_scale * ((a_map * s).exp() - 1.0);
     let rp_of = |s: f64| r_scale * a_map * (a_map * s).exp();
@@ -141,36 +139,35 @@ pub fn solve_regulated_monopole_dirac_spectrum(
         let v_g = reg.potential(zeta, r_g);
         h_mat[(i, i)] = 1.0 + v_g;
 
-        let s_f = (i as f64 + 1.5) * hs;
+        let s_f = (i as f64 + 0.5) * hs;
         let r_f = r_of(s_f);
         let b_f = 1.0 / rp_of(s_f).sqrt();
         let v_f = reg.potential(zeta, r_f);
         h_mat[(n + i, n + i)] = -1.0 + v_f;
 
-        // Off-diagonal coupling at (i, n + i) [s_f = s_g + 0.5 hs]:
-        // (-d/dr - kappa/r) F at s_g uses F_i (at s_g + 0.5 hs) and F_{i-1} (at s_g - 0.5 hs):
-        // (-D_f)_i = - b_g * (b_f(i) F_i - b_f(i-1) F_{i-1}) / hs - (kappa / r_g) * 0.5 * (F_i + F_{i-1})
-        let c_same = -b_g * b_f / hs - 0.5 * kap / r_g;
-        h_mat[(i, n + i)] += c_same;
-        h_mat[(n + i, i)] += c_same;
+        // Left staggered neighbor F_i (at s_g[i] - 0.5 * hs) coupling to G_i (at s_g[i]):
+        // (-d/dr + kap/r) F|_{s_g[i]} = -b_g (b_f[i+1] F_{i+1} - b_f[i] F_i)/hs + (kap/r_g)*0.5*(F_{i+1} + F_i)
+        let c_left = b_g * b_f / hs + 0.5 * kap / r_g;
+        h_mat[(i, n + i)] += c_left;
+        h_mat[(n + i, i)] += c_left;
 
+        // Right staggered neighbor F_{i+1} (at s_g[i] + 0.5 * hs) coupling to G_i:
         if i + 1 < n {
-            let s_g_next = ((i + 2) as f64) * hs;
-            let r_g_next = r_of(s_g_next);
-            let b_g_next = 1.0 / rp_of(s_g_next).sqrt();
-            // Contribution of F_i to G_{i+1} (where F_i is F_{(i+1)-1}, so + b_g(i+1)*b_f(i)/hs - 0.5*kap/r_g(i+1)):
-            let c_next = b_g_next * b_f / hs - 0.5 * kap / r_g_next;
-            h_mat[(i + 1, n + i)] += c_next;
-            h_mat[(n + i, i + 1)] += c_next;
+            let s_f_right = ((i + 1) as f64 + 0.5) * hs;
+            let b_f_right = 1.0 / rp_of(s_f_right).sqrt();
+            let c_right = -b_g * b_f_right / hs + 0.5 * kap / r_g;
+            h_mat[(i, n + i + 1)] += c_right;
+            h_mat[(n + i + 1, i)] += c_right;
         }
     }
 
     let eig = h_mat.symmetric_eigen();
     let mut states = Vec::new();
+    let r_cut_outer = 0.70 * r_eff_max;
     for col in 0..(2 * n) {
         let eps = eig.eigenvalues[col];
         if eps > -0.9999 && eps < 0.999999 {
-            // Check spatial localization (reject continuum box states living near r_max):
+            // Check spatial localization in physical Compton radius r (reject continuum box states near r_eff_max):
             let mut norm_tot = 0.0;
             let mut norm_outer = 0.0;
             let mut r2_exp = 0.0;
@@ -179,14 +176,14 @@ pub fn solve_regulated_monopole_dirac_spectrum(
 
             for i in 0..n {
                 let s_g = ((i + 1) as f64) * hs;
-                let s_f = (i as f64 + 1.5) * hs;
+                let s_f = (i as f64 + 0.5) * hs;
                 let r_g = r_of(s_g);
                 let r_f = r_of(s_f);
                 let ug = eig.eigenvectors[(i, col)];
                 let uf = eig.eigenvectors[(n + i, col)];
                 let w = ug * ug + uf * uf;
                 norm_tot += w;
-                if i > (3 * n) / 4 {
+                if r_g > r_cut_outer {
                     norm_outer += w;
                 }
                 r2_exp += ug * ug * r_g * r_g + uf * uf * r_f * r_f;
@@ -232,7 +229,7 @@ mod tests {
                 r_core_compton: 1e-4,
             },
             60.0,
-            240,
+            400,
         );
         assert!(!st_sub.is_empty());
         assert!(

@@ -248,18 +248,45 @@ pub fn run_fci(
     let c_mo = match c_mo_opt {
         Some(c) => c,
         None => {
-            x_owned = canonical_orthogonalizer(&ints.overlap, lindep_thresh);
+            // Unitary rotation of canonical X into core-Hamiltonian eigenbasis:
+            // spans the IDENTICAL basis subspace as X while making h_mo diagonal so
+            // low-lying core/valence Slater determinants dominate diag[d] immediately!
+            let x = canonical_orthogonalizer(&ints.overlap, lindep_thresh);
+            let h_ortho = x.adjoint() * &ints.h_core * &x;
+            let h_herm = (&h_ortho + h_ortho.adjoint()) * Complex64::new(0.5, 0.0);
+            let eig = h_herm.symmetric_eigen();
+            let k_mo = eig.eigenvalues.len();
+            let mut ord: Vec<usize> = (0..k_mo).collect();
+            ord.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
+            let mut u_ord = DMatrix::zeros(k_mo, k_mo);
+            for (new_col, &old_col) in ord.iter().enumerate() {
+                u_ord.set_column(new_col, &eig.eigenvectors.column(old_col));
+            }
+            x_owned = &x * u_ord;
             &x_owned
         }
     };
+    let k_check = c_mo.ncols();
+    if k_check == 0 || k_check > 120 {
+        return Err(format!("FCI requires 1 <= n_mo <= 120, got {k_check}"));
+    }
+    if n_alpha > k_check || n_beta > k_check {
+        return Err(format!("(n_alpha={n_alpha}, n_beta={n_beta}) > n_mo={k_check}"));
+    }
     let mo = transform_ao_to_mo(ints, c_mo);
     let m = mo.n_mo;
-    if n_alpha > m || n_beta > m {
-        return Err(format!("(n_alpha={n_alpha}, n_beta={n_beta}) > n_mo={m}"));
-    }
 
-    let str_a = generate_combinations(m, n_alpha);
-    let str_b = generate_combinations(m, n_beta);
+    // Spatial Hamiltonian H_spatial is 100% symmetric under alpha <-> beta spin interchange!
+    // Always place the larger spin-string sector in the outer `alpha` index so `out.par_chunks_mut(nb_str)`
+    // parallelizes across all CPU cores even for fully spin-polarized (0, N) high-spin states!
+    let (na_work, nb_work) = if n_alpha < n_beta {
+        (n_beta, n_alpha)
+    } else {
+        (n_alpha, n_beta)
+    };
+
+    let str_a = generate_combinations(m, na_work);
+    let str_b = generate_combinations(m, nb_work);
     let na_str = str_a.len();
     let nb_str = str_b.len();
     let n_det = na_str * nb_str;
@@ -267,8 +294,65 @@ pub fn run_fci(
         return Err("Zero determinants in FCI space".to_string());
     }
 
-    let exc_a = build_single_exc_table(&str_a, m);
-    let exc_b = build_single_exc_table(&str_b, m);
+    // Combinadic binomial table for O(1)-memory colexicographic bitstring ranking when nb_work == 0.
+    // Since `generate_combinations` sorts u128 masks in ascending integer order, `str_a` is in
+    // exact colexicographic order: index(p_0 < ... < p_{k-1}) = \sum_{j=0}^{k-1} C(p_j, j + 1).
+    let mut binom = vec![vec![0usize; na_work + 2]; m + 1];
+    for n_i in 0..=m {
+        binom[n_i][0] = 1;
+        let r_max = n_i.min(na_work + 1);
+        for r_i in 1..=r_max {
+            binom[n_i][r_i] = binom[n_i - 1][r_i - 1] + binom[n_i - 1][r_i];
+        }
+    }
+    #[inline(always)]
+    fn colex_rank(mut mask: u128, binom: &[Vec<usize>]) -> usize {
+        let mut rank = 0usize;
+        let mut j = 1usize;
+        while mask != 0 {
+            let b = mask.trailing_zeros() as usize;
+            rank += binom[b][j];
+            mask &= mask - 1;
+            j += 1;
+        }
+        rank
+    }
+    if nb_work == 0 {
+        for (idx, &s) in str_a.iter().enumerate() {
+            debug_assert_eq!(colex_rank(s, &binom), idx);
+        }
+        assert_eq!(colex_rank(str_a[na_str - 1], &binom), na_str - 1);
+    }
+
+    let exc_a = if nb_work == 0 {
+        Vec::new()
+    } else {
+        build_single_exc_table(&str_a, m)
+    };
+    let exc_b = if nb_work == 0 {
+        Vec::new()
+    } else {
+        build_single_exc_table(&str_b, m)
+    };
+
+    // Contiguous antisymmetrized 2e integrals <pq||ab> = (pa|qb) - (pb|qa) for spin-polarized Slater-Condon
+    let g_asym = if nb_work == 0 && na_work >= 2 {
+        let m4 = m * m * m * m;
+        let mut buf = vec![Complex64::new(0.0, 0.0); m4];
+        for p in 0..m {
+            for q in (p + 1)..m {
+                let pq_base = (p * m + q) * m * m;
+                for a in 0..m {
+                    for b in (a + 1)..m {
+                        buf[pq_base + a * m + b] = mo.eri(p, a, q, b) - mo.eri(p, b, q, a);
+                    }
+                }
+            }
+        }
+        buf
+    } else {
+        Vec::new()
+    };
 
     // Effective 1-electron integral for Knowles–Handy resolution of identity:
     // H_spatial = \sum_{pq, sigma} k_{pq} E_{pq,sigma} + 0.5 \sum_{pqrs, sigma, tau} (pq|rs) E_{pq,sigma} E_{rs,tau}
@@ -349,6 +433,96 @@ pub fn run_fci(
         out.par_chunks_mut(nb_str)
             .enumerate()
             .for_each(|(ia_bra, row_out)| {
+                if nb_work == 0 {
+                    let s_bra = str_a[ia_bra];
+                    let mut occ = [0usize; 120];
+                    let mut virt = [0usize; 120];
+                    let mut k = 0usize;
+                    let mut nv = 0usize;
+                    for orb in 0..m {
+                        if (s_bra >> orb) & 1 != 0 {
+                            occ[k] = orb;
+                            k += 1;
+                        } else {
+                            virt[nv] = orb;
+                            nv += 1;
+                        }
+                    }
+                    if !include_2e {
+                        let mut acc = Complex64::new(0.0, 0.0);
+                        let c_diag = vec_in[ia_bra];
+                        for ip in 0..k {
+                            let p = occ[ip];
+                            acc += h1_eff[p * m + p] * c_diag;
+                            let without_p = s_bra ^ (1u128 << p);
+                            for ia_v in 0..nv {
+                                let a = virt[ia_v];
+                                let n_a = (without_p & ((1u128 << a) - 1)).count_ones() as usize;
+                                let sign = if ((ip + n_a) & 1) == 1 { -1.0 } else { 1.0 };
+                                let ket_idx = colex_rank(without_p | (1u128 << a), &binom);
+                                acc += (sign * h1_eff[p * m + a]) * vec_in[ket_idx];
+                            }
+                        }
+                        row_out[0] = acc;
+                        return;
+                    }
+
+                    let mut acc = Complex64::new(diag[ia_bra], 0.0) * vec_in[ia_bra];
+                    for ip in 0..k {
+                        let p = occ[ip];
+                        let without_p = s_bra ^ (1u128 << p);
+                        for ia_v in 0..nv {
+                            let a = virt[ia_v];
+                            let mut h_pa = mo.h(p, a);
+                            for ir in 0..k {
+                                if ir != ip {
+                                    let r = occ[ir];
+                                    h_pa += mo.eri(p, a, r, r) - mo.eri(p, r, r, a);
+                                }
+                            }
+                            let n_a = (without_p & ((1u128 << a) - 1)).count_ones() as usize;
+                            let sign = if ((ip + n_a) & 1) == 1 { -1.0 } else { 1.0 };
+                            let ket_idx = colex_rank(without_p | (1u128 << a), &binom);
+                            acc += (sign * h_pa) * vec_in[ket_idx];
+                        }
+                    }
+                    if k >= 2 {
+                        let mut below_wpq = [0usize; 120];
+                        for ip in 0..k {
+                            let p = occ[ip];
+                            for iq in (ip + 1)..k {
+                                let q = occ[iq];
+                                let without_pq = s_bra ^ (1u128 << p) ^ (1u128 << q);
+                                let base_par = ip + iq - 1;
+                                for ia_v in 0..nv {
+                                    let orb = virt[ia_v];
+                                    below_wpq[ia_v] =
+                                        (without_pq & ((1u128 << orb) - 1)).count_ones() as usize;
+                                }
+                                let pq_base = (p * m + q) * m * m;
+                                for ia_v in 0..nv {
+                                    let a = virt[ia_v];
+                                    let mask_a = without_pq | (1u128 << a);
+                                    let par_a = base_par + below_wpq[ia_v];
+                                    let pa_row = pq_base + a * m;
+                                    for ib_v in (ia_v + 1)..nv {
+                                        let b = virt[ib_v];
+                                        let sign = if ((par_a + below_wpq[ib_v]) & 1) == 1 {
+                                            -1.0
+                                        } else {
+                                            1.0
+                                        };
+                                        let ket_idx = colex_rank(mask_a | (1u128 << b), &binom);
+                                        acc += (sign * g_asym[pa_row + b]) * vec_in[ket_idx];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    row_out[0] = acc;
+                    return;
+                }
+
                 let ea_list = &exc_a[ia_bra];
                 // Pre-gather 1-body + alpha-alpha 2-body contributions for ia_bra:
                 // Note: if a_q^\dagger a_p |ia_bra> = sign * |ia_ket>, then <ia_bra | a_p^\dagger a_q | ia_ket> = sign!
@@ -416,9 +590,6 @@ pub fn run_fci(
                         let p2 = e2.q as usize;
                         let q2 = e2.p as usize;
                         let coeff = (0.5 * e1.sign * e2.sign) * mo.eri(p1, q1, p2, q2);
-                        if coeff.norm_sqr() < 1e-32 {
-                            continue;
-                        }
                         let ket_row = &vec_in
                             [(e2.bra_idx as usize) * nb_str..(e2.bra_idx as usize + 1) * nb_str];
                         for ib in 0..nb_str {
@@ -428,7 +599,7 @@ pub fn run_fci(
                 }
 
                 // Pure beta 1e + beta-beta 2e (at ia_ket == ia_bra):
-                if nb_str > 0 && n_beta > 0 {
+                if nb_str > 0 && nb_work > 0 {
                     let ket_row = &vec_in[ia_bra * nb_str..(ia_bra + 1) * nb_str];
                     for ib_bra in 0..nb_str {
                         let mut acc = Complex64::new(0.0, 0.0);
@@ -468,7 +639,7 @@ pub fn run_fci(
                 //         Total across all `ia_bra`: `na_str * nb_str * |ea_list| * |eb_list| = n_det * n_a * n_b * (m - n_a)^2`!
                 //         Check for H3 doublet (`n_a=2, n_b=1, m=36` un-aug-cc-pVTZ -> 72? Wait: H un-aug-cc-pVTZ spherical is 23 AOs/atom -> m=69, or aug-cc-pVTZ contracted spherical is 23 AOs/atom -> m=69: `na_str = 2346, nb_str = 69, n_det = 161,874`, `|ea_list| = 136, |eb_list| = 69`: `1.6e5 * 136 * 69 = 1.5e9` ops across 24 cores = **0.06 seconds per Davidson step**!!).
                 //         And for `n_b == 0` (fully spin-polarized quartet H3, triplet H2, quintet H4!), `nb_str = 1, |eb_list| = 0`, so mixed alpha-beta is **ZERO** (`0.001 s` per step)!!
-                if n_alpha > 0 && n_beta > 0 {
+                if na_work > 0 && nb_work > 0 {
                     for ea in ea_list {
                         let pa = ea.q as usize;
                         let qa = ea.p as usize;
@@ -496,7 +667,7 @@ pub fn run_fci(
     let k_roots = n_roots.min(n_det).max(1);
 
     // Small determinant spaces: build exact dense Hermitian matrix and diagonalize directly!
-    if n_det <= 256 {
+    if n_det <= 600 {
         let mut h_dense = DMatrix::zeros(n_det, n_det);
         let mut unit = vec![Complex64::new(0.0, 0.0); n_det];
         for col in 0..n_det {
@@ -547,18 +718,23 @@ pub fn run_fci(
     let mut diag_order: Vec<usize> = (0..n_det).collect();
     diag_order.sort_by(|&a, &b| diag[a].partial_cmp(&diag[b]).unwrap());
 
-    let n_init = (k_roots + 4).min(12).min(n_det);
-    let max_sub = (k_roots * 10 + 16).min(48).min(n_det);
+    let n_init = (k_roots + 4).max(k_roots).min(n_det);
+    let max_sub = (k_roots * 8 + 20).max(n_init + k_roots).min(n_det);
     let mut v_vecs: Vec<Vec<Complex64>> = Vec::with_capacity(max_sub);
     let mut w_vecs: Vec<Vec<Complex64>> = Vec::with_capacity(max_sub);
 
     for j in 0..n_init {
         let mut v = vec![Complex64::new(0.0, 0.0); n_det];
         v[diag_order[j]] = Complex64::new(1.0, 0.0);
-        // Tiny complex perturbation across low-lying determinants so complex symmetry sectors aren't missed
+        // Deterministic symmetry-spanning perturbation across the full determinant space
+        // so disconnected symmetry/orbital blocks cannot trap Davidson on an excited subspace!
         if j == 0 {
-            for &d_idx in diag_order.iter().skip(1).take(8) {
-                v[d_idx] = Complex64::new(1e-4, -1.3e-4);
+            for d_idx in 0..n_det {
+                if d_idx != diag_order[0] {
+                    let ph = ((d_idx as u64).wrapping_mul(2_654_435_761) & 0xFFFF) as f64 / 65536.0;
+                    let ang = std::f64::consts::TAU * ph;
+                    v[d_idx] = Complex64::new(1e-6 * ang.cos(), 1e-6 * ang.sin());
+                }
             }
             normalize_vec(&mut v);
         } else {
@@ -575,7 +751,7 @@ pub fn run_fci(
     let mut ritz_vals = vec![0.0_f64; k_roots];
     let mut ritz_vecs: Vec<Vec<Complex64>> = vec![vec![]; k_roots];
 
-    for iter in 1..=80 {
+    for iter in 1..=160 {
         it_used = iter;
         let sub_dim = v_vecs.len();
         let mut h_sub = DMatrix::zeros(sub_dim, sub_dim);
@@ -623,12 +799,12 @@ pub fn run_fci(
             max_res = max_res.max(res_norm);
             ritz_vecs[r] = psi;
 
-            if res_norm > 1e-7 {
+            if res_norm > 1e-9 {
                 // Jacobi-Davidson / Olsen diagonal preconditioner
                 for d in 0..n_det {
                     let denom = diag[d] - theta;
-                    let safe = if denom.abs() < 1e-3 {
-                        1e-3_f64.copysign(if denom >= 0.0 { 1.0 } else { -1.0 })
+                    let safe = if denom.abs() < 1e-4 {
+                        1e-4_f64.copysign(if denom >= 0.0 { 1.0 } else { -1.0 })
                     } else {
                         denom
                     };
@@ -638,24 +814,32 @@ pub fn run_fci(
             }
         }
 
-        if max_res < 1e-7 {
+        if max_res < 1e-9 {
             converged = true;
             break;
         }
 
-        // Collapse subspace if full
+        // Thick-restart collapse if subspace is full (preserves Krylov momentum with zero extra H*v!)
         if v_vecs.len() + new_candidates.len() > max_sub {
-            v_vecs.clear();
-            w_vecs.clear();
-            for r in 0..k_roots {
-                let mut v = ritz_vecs[r].clone();
-                gram_schmidt(&mut v, &v_vecs);
-                if normalize_vec(&mut v) > 1e-12 {
-                    let w = sigma_apply(&v, &k_mo, true);
-                    v_vecs.push(v);
-                    w_vecs.push(w);
+            let n_keep = (k_roots * 2 + 4).min(sub_dim).min(max_sub.saturating_sub(new_candidates.len()).max(k_roots));
+            let mut next_v = Vec::with_capacity(max_sub);
+            let mut next_w = Vec::with_capacity(max_sub);
+            for keep_i in 0..n_keep {
+                let col = ord[keep_i];
+                let mut vk = vec![Complex64::new(0.0, 0.0); n_det];
+                let mut wk = vec![Complex64::new(0.0, 0.0); n_det];
+                for s in 0..sub_dim {
+                    let c = eig.eigenvectors[(s, col)];
+                    for d in 0..n_det {
+                        vk[d] += c * v_vecs[s][d];
+                        wk[d] += c * w_vecs[s][d];
+                    }
                 }
+                next_v.push(vk);
+                next_w.push(wk);
             }
+            v_vecs = next_v;
+            w_vecs = next_w;
         }
 
         for mut cand in new_candidates {

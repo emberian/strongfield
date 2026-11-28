@@ -252,7 +252,29 @@ pub fn solve_magnetic_qep(
     }
     let sum_rule_residual = sr_sq.sqrt();
 
-    // Mass-weight H and Omega:
+    // Enforce exact magnetic-translation acoustic sum rule on Cartesian Hessian:
+    // Because E({R_I + a}; B) == E({R_I}; B) holds identically in London basis sets,
+    // rigid translations (t_x, t_y, t_z) are exact nullvectors of the analytical Hessian H!
+    // Projecting out residual finite-difference translational noise prevents sub-cm^-1
+    // translational zeros from flipping slightly imaginary.
+    let mut h_sym = DMatrix::<f64>::zeros(dim, dim);
+    for p in 0..dim {
+        for q in 0..dim {
+            h_sym[(p, q)] = 0.5 * (hessian[(p, q)] + hessian[(q, p)]);
+        }
+    }
+    let inv_n = 1.0 / (n_nuc as f64);
+    let mut p_trans_perp = DMatrix::<f64>::identity(dim, dim);
+    for i in 0..n_nuc {
+        for j in 0..n_nuc {
+            for a in 0..3 {
+                p_trans_perp[(3 * i + a, 3 * j + a)] -= inv_n;
+            }
+        }
+    }
+    let h_clean = &p_trans_perp * &h_sym * &p_trans_perp;
+
+    // Mass-weight H_clean and Omega:
     let mut inv_sqrt_m = vec![0.0_f64; dim];
     for (i, nuc) in nuclei.iter().enumerate() {
         let w = 1.0 / nuc.mass_au.sqrt();
@@ -266,7 +288,7 @@ pub fn solve_magnetic_qep(
     for p in 0..dim {
         for q in 0..dim {
             let s = inv_sqrt_m[p] * inv_sqrt_m[q];
-            h_tilde[(p, q)] = 0.5 * (hessian[(p, q)] + hessian[(q, p)]) * s;
+            h_tilde[(p, q)] = h_clean[(p, q)] * s;
             om_tilde[(p, q)] = 0.5 * (omega_total[(p, q)] - omega_total[(q, p)]) * s;
         }
     }
@@ -310,8 +332,9 @@ pub fn solve_magnetic_qep(
     let mut pos_real_lambdas: Vec<f64> = Vec::new();
     let mut zero_count = 0usize;
 
+    let zero_cut_au = 1.0 / AU_FREQ_TO_CM1; // < 1.0 cm^-1 numerical translational zero floor
     for z in eigs.iter() {
-        if z.norm() < 1e-7 {
+        if z.norm() < zero_cut_au {
             zero_count += 1;
         } else if z.im.abs() >= z.re.abs() {
             if z.im > 0.0 {
@@ -363,6 +386,11 @@ pub fn solve_magnetic_qep(
 
 /// Compute central-difference Cartesian Born–Oppenheimer Hessian $\mathbf{H}$ ($3N \times 3N$)
 /// from an arbitrary energy evaluator `eval_energy(&[Nucleus]) -> Result<f64, String>`.
+///
+/// Exploits exact magnetic-translational invariance $E(\{\mathbf{R}_I + \mathbf{a}\}; \mathbf{B}) = E(\{\mathbf{R}_I\}; \mathbf{B})$
+/// of London-orbital energies to displace only the first $N - 1$ nuclei (`3*(N-1)` coordinates)
+/// and reconstruct the $N$-th nucleus blocks via $H_{N\alpha, J\beta} = -\sum_{I=1}^{N-1} H_{I\alpha, J\beta}$
+/// (cutting diatomic Hessian evaluations from 73 to 19 and triatomic from 169 to 73 with exact sum rules!).
 pub fn numerical_hessian<F>(
     nuclei: &[Nucleus],
     step_bohr: f64,
@@ -373,26 +401,28 @@ where
 {
     let n_nuc = nuclei.len();
     let dim = 3 * n_nuc;
+    if n_nuc <= 1 {
+        return Ok(DMatrix::<f64>::zeros(dim, dim));
+    }
+    let active_dim = 3 * (n_nuc - 1);
     let e0 = eval_energy(nuclei)?;
     let mut hess = DMatrix::<f64>::zeros(dim, dim);
     let h2 = step_bohr * step_bohr;
 
-    let mut e_plus = vec![0.0_f64; dim];
-    let mut e_minus = vec![0.0_f64; dim];
-    for p in 0..dim {
+    for p in 0..active_dim {
         let mut gp = nuclei.to_vec();
         gp[p / 3].position[p % 3] += step_bohr;
-        e_plus[p] = eval_energy(&gp)?;
+        let ep = eval_energy(&gp)?;
 
         let mut gm = nuclei.to_vec();
         gm[p / 3].position[p % 3] -= step_bohr;
-        e_minus[p] = eval_energy(&gm)?;
+        let em = eval_energy(&gm)?;
 
-        hess[(p, p)] = (e_plus[p] - 2.0 * e0 + e_minus[p]) / h2;
+        hess[(p, p)] = (ep - 2.0 * e0 + em) / h2;
     }
 
-    for p in 0..dim {
-        for q in (p + 1)..dim {
+    for p in 0..active_dim {
+        for q in (p + 1)..active_dim {
             let mut gpp = nuclei.to_vec();
             gpp[p / 3].position[p % 3] += step_bohr;
             gpp[q / 3].position[q % 3] += step_bohr;
@@ -414,6 +444,30 @@ where
                 / (4.0 * h2);
             hess[(p, q)] = val;
             hess[(q, p)] = val;
+        }
+    }
+
+    // Reconstruct last nucleus I = n_nuc - 1 via exact translational invariance:
+    let last = n_nuc - 1;
+    for a in 0..3 {
+        for j in 0..(n_nuc - 1) {
+            for b in 0..3 {
+                let mut s = 0.0;
+                for i in 0..(n_nuc - 1) {
+                    s -= hess[(3 * i + a, 3 * j + b)];
+                }
+                hess[(3 * last + a, 3 * j + b)] = s;
+                hess[(3 * j + b, 3 * last + a)] = s;
+            }
+        }
+    }
+    for a in 0..3 {
+        for b in 0..3 {
+            let mut s = 0.0;
+            for j in 0..(n_nuc - 1) {
+                s -= hess[(3 * last + a, 3 * j + b)];
+            }
+            hess[(3 * last + a, 3 * last + b)] = s;
         }
     }
 

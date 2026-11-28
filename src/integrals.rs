@@ -129,11 +129,12 @@ pub fn compute_molecular_integrals(
     //   2. Complex conjugation: (ba|dc) = (ab|cd)^*
     //   3. Combined: (dc|ba) = (ab|cd)^*
     // Canonical representative minimizes the tuple among {(a,b,c,d), (c,d,a,b), (b,a,d,c), (d,c,b,a)}.
+    let q_max = schwarz_q.iter().copied().fold(0.0_f64, f64::max);
     let mut unique_quartets = Vec::with_capacity((n * n * n * n) / 4 + n * n);
     for a in 0..n {
         for b in 0..n {
             let q_ab = schwarz_q[a * n + b];
-            if q_ab < schwarz_thresh {
+            if q_ab * q_max < schwarz_thresh {
                 continue;
             }
             for c in 0..n {
@@ -627,10 +628,11 @@ pub fn prim_coulomb_1e_aniso(
         );
     }
 
-    // Substitute u = sqrt(p_ref) * xi / sqrt(1 - xi^2) on xi in [0, 1) with 4 panels of 16-pt GL
+    // Substitute u = sqrt(p_ref) * xi / sqrt(1 - xi^2) on xi in [0, 1) with distance-scaled 16-pt GL panels
     let p_ref = (p[0] * p[1] * p[2]).cbrt();
     let sqrt_pref = p_ref.sqrt();
-    let panels = 6usize;
+    let d_norm = (dpc[0].norm_sqr() + dpc[1].norm_sqr() + dpc[2].norm_sqr()).sqrt();
+    let panels = (10 + (d_norm * sqrt_pref * 1.5).ceil() as usize).min(48);
     let h = 1.0 / (panels as f64);
     let half_h = 0.5 * h;
     let mut total = Complex64::new(0.0, 0.0);
@@ -991,8 +993,9 @@ pub fn prim_eri_aniso(
     let alpha_z = p[2] * q[2] / (p[2] + q[2]);
     let alpha_ref = (alpha_x * alpha_y * alpha_z).cbrt();
     let sqrt_aref = alpha_ref.sqrt();
+    let dpq_norm = (dpq[0].norm_sqr() + dpq[1].norm_sqr() + dpq[2].norm_sqr()).sqrt();
 
-    let panels = 6usize;
+    let panels = (10 + (dpq_norm * sqrt_aref * 1.5).ceil() as usize).min(48);
     let h = 1.0 / (panels as f64);
     let half_h = 0.5 * h;
     let mut total = Complex64::new(0.0, 0.0);

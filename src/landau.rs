@@ -165,6 +165,434 @@ pub fn bessel_j0(x: f64) -> f64 {
     }
 }
 
+/// Cylindrical Bessel function $J_\nu(x)$ for integer $\nu \ge 0$ (accurate to $< 10^{-14}$ for all $x \ge 0$).
+#[inline]
+pub fn bessel_jn(nu: usize, x: f64) -> f64 {
+    if nu == 0 {
+        return bessel_j0(x);
+    }
+    let ax = x.abs();
+    if ax < 1e-15 {
+        return 0.0;
+    }
+    // Integral representation J_nu(x) = (1/pi) \int_0^pi cos(nu * theta - x * sin(theta)) dtheta
+    // using composite 16-pt Gauss-Legendre on [0, pi]:
+    let panels = (2 + ((ax + (nu as f64)) / 4.0).ceil() as usize).min(24);
+    let h = std::f64::consts::PI / (panels as f64);
+    let half_h = 0.5 * h;
+    let nuf = nu as f64;
+    let mut acc = 0.0;
+    for p in 0..panels {
+        let mid = (p as f64 + 0.5) * h;
+        for g in 0..8 {
+            let dt = half_h * GL16_X[g];
+            let w = half_h * GL16_W[g];
+            for &th in &[mid - dt, mid + dt] {
+                acc += w * (nuf * th - ax * th.sin()).cos();
+            }
+        }
+    }
+    let val = acc * std::f64::consts::FRAC_1_PI;
+    if x < 0.0 && nu % 2 == 1 {
+        -val
+    } else {
+        val
+    }
+}
+
+/// Off-axis multichannel electron–nucleus matrix element
+/// $V_{m_1, m_2}^{\text{ne}}(z; R_{\perp A}, \varphi_A=0\text{ or }\pi, z_A)$ in the lowest Landau level!
+///
+/// Captures true transverse $m \leftrightarrow m'$ guiding-center hybridization when two adjacent
+/// nuclei displace off-axis ($R_{\perp A} \neq 0$) to bypass each other during a sequence swap!
+/// For nuclei in the $xz$-plane ($x_A = r_{\perp, \text{signed}}$), $e^{i(m_1 - m_2)\varphi_A} = (\operatorname{sgn} x_A)^{|m_1 - m_2|} \in \{\pm 1\}$.
+pub fn landau_ne_offaxis_matrix_element(
+    m1: usize,
+    m2: usize,
+    dz: f64,
+    x_perp_signed: f64,
+    charge: f64,
+    rho_b: f64,
+) -> f64 {
+    if m1 == m2 {
+        return landau_ne_potential(m1, dz, x_perp_signed.abs(), charge, rho_b);
+    }
+    if x_perp_signed.abs() < 1e-15 {
+        return 0.0;
+    }
+    let m_min = m1.min(m2);
+    let m_max = m1.max(m2);
+    let delta = m_max - m_min;
+    let pref_fact = factorial_ratio(m_min, m_max).sqrt();
+    let lin = dz.abs() / rho_b;
+    let rp_scaled = x_perp_signed.abs() / rho_b;
+    let sign_phi = if x_perp_signed < 0.0 && delta % 2 == 1 {
+        -1.0
+    } else {
+        1.0
+    };
+    let val = integrate_q_halfline(0.5, lin, |q| {
+        let u = 0.5 * q * q;
+        u.powf(0.5 * (delta as f64))
+            * assoc_laguerre(m_min, delta, u)
+            * bessel_jn(delta, q * rp_scaled)
+    });
+    -(charge / rho_b) * sign_phi * pref_fact * val
+}
+
+/// Coupled multichannel lowest-Landau-level solver for off-axis nuclear configurations
+/// (such as neighbour-swap saddles where $\mathbf{R}_{\perp A} \neq \mathbf{0}$ mixes $m = 0, \dots, M-1$).
+///
+/// Each single-particle orbital $\Phi_\alpha(\mathbf{r}) = \sum_{m=0}^{M-1} W_m(\mathbf{r}_\perp) f_{\alpha,m}(z)$
+/// is solved self-consistently in the $(M \cdot N_z) \times (M \cdot N_z)$ coupled Hartree + Medin–Lai
+/// local-magnetic exchange-correlation potential (with self-interaction switched off for $N_e = 1$).
+pub fn solve_landau_multichannel_ks(
+    nuclei: &[ChainNucleus],
+    b_au: f64,
+    box_length_bohr: f64,
+    n_grid: usize,
+    n_channels: usize,
+    n_electrons: usize,
+    include_corr: bool,
+    max_iter: usize,
+    energy_tol: f64,
+) -> Result<f64, String> {
+    let rho_b = 1.0 / b_au.sqrt();
+    let hz = box_length_bohr / ((n_grid - 1) as f64);
+    let z0 = -0.5 * box_length_bohr;
+    let z_grid: Vec<f64> = (0..n_grid).map(|j| z0 + (j as f64) * hz).collect();
+
+    // Exact 3D nuclear repulsion (signed x_perp stored in ChainNucleus::r_perp)
+    let mut e_nuc = 0.0;
+    for i in 0..nuclei.len() {
+        for j in (i + 1)..nuclei.len() {
+            let dz = nuclei[i].z - nuclei[j].z;
+            let dx = nuclei[i].r_perp - nuclei[j].r_perp;
+            let r = (dz * dz + dx * dx).sqrt();
+            e_nuc += nuclei[i].charge * nuclei[j].charge / r;
+        }
+    }
+    if n_electrons == 0 {
+        return Ok(e_nuc);
+    }
+
+    let dim = n_channels * n_grid;
+    let mut h_core = DMatrix::<f64>::zeros(dim, dim);
+
+    // 4th-order kinetic block along diagonal of each m-channel:
+    let c0 = 30.0 / (24.0 * hz * hz);
+    let c1 = -16.0 / (24.0 * hz * hz);
+    let c2 = 1.0 / (24.0 * hz * hz);
+    for m in 0..n_channels {
+        let base = m * n_grid;
+        for j in 0..n_grid {
+            h_core[(base + j, base + j)] += c0;
+            if j >= 1 {
+                h_core[(base + j, base + j - 1)] += c1;
+                h_core[(base + j - 1, base + j)] += c1;
+            }
+            if j >= 2 {
+                h_core[(base + j, base + j - 2)] += c2;
+                h_core[(base + j - 2, base + j)] += c2;
+            }
+        }
+    }
+
+    // Off-axis coupled electron-nucleus blocks V_{m1, m2}(z_j) (4-pt cell averaged):
+    let x4 = [-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526];
+    let w4 = [0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538];
+    for m1 in 0..n_channels {
+        for m2 in m1..n_channels {
+            for (j, &zj) in z_grid.iter().enumerate() {
+                let mut v = 0.0;
+                for nuc in nuclei {
+                    let mut cv = 0.0;
+                    for g in 0..4 {
+                        let zs = zj + 0.5 * hz * x4[g];
+                        cv += 0.5
+                            * w4[g]
+                            * landau_ne_offaxis_matrix_element(
+                                m1,
+                                m2,
+                                zs - nuc.z,
+                                nuc.r_perp,
+                                nuc.charge,
+                                rho_b,
+                            );
+                    }
+                    v += cv;
+                }
+                h_core[(m1 * n_grid + j, m2 * n_grid + j)] += v;
+                if m1 != m2 {
+                    h_core[(m2 * n_grid + j, m1 * n_grid + j)] += v;
+                }
+            }
+        }
+    }
+
+    if n_electrons == 1 {
+        let eig = h_core.symmetric_eigen();
+        let e0 = eig
+            .eigenvalues
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        return Ok(e0 + e_nuc);
+    }
+
+    // Precompute diagonal-m direct Coulomb kernel U_{m1, m2}[d] (dominant Hartree electrostatic screening)
+    let mut u_tab = vec![vec![vec![0.0_f64; n_grid]; n_channels]; n_channels];
+    for m1 in 0..n_channels {
+        for m2 in m1..n_channels {
+            for d in 0..n_grid {
+                let u_val = if d <= 3 {
+                    let mut acc = 0.0;
+                    for g1 in 0..4 {
+                        for g2 in 0..4 {
+                            let dz = (d as f64 + 0.5 * (x4[g1] - x4[g2])) * hz;
+                            acc += 0.25 * w4[g1] * w4[g2] * landau_direct_kernel(m1, m2, dz, rho_b);
+                        }
+                    }
+                    acc
+                } else {
+                    landau_direct_kernel(m1, m2, (d as f64) * hz, rho_b)
+                };
+                u_tab[m1][m2][d] = u_val;
+                u_tab[m2][m1][d] = u_val;
+            }
+        }
+    }
+
+    // 12-point radial + 12-point angular quadrature in transverse plane (s = rho^2/(2 rho_b^2), phi in [0, pi])
+    // for exact Medin–Lai local magnetic XC on non-axisymmetric density n(rho, phi, z)!
+    // Using s = 4 * u / (1 - u) on u in (0, 1) with 16-pt GL:
+    let mut rad_nodes = Vec::with_capacity(16);
+    for g in 0..8 {
+        for &u in &[0.5 - 0.5 * GL16_X[g], 0.5 + 0.5 * GL16_X[g]] {
+            let wu = 0.5 * GL16_W[g];
+            let s = 4.0 * u / (1.0 - u);
+            let ds = 4.0 / ((1.0 - u) * (1.0 - u));
+            // d^2 r_perp = rho d_rho d_phi = rho_b^2 ds d_phi
+            rad_nodes.push((s, wu * ds * (-s).exp()));
+        }
+    }
+    let n_phi = 8usize;
+
+    // Initial orbital coefficients from h_core
+    let eig0 = h_core.clone().symmetric_eigen();
+    let mut ord0: Vec<usize> = (0..dim).collect();
+    ord0.sort_by(|&a, &b| eig0.eigenvalues[a].partial_cmp(&eig0.eigenvalues[b]).unwrap());
+
+    // Store channel density matrix P_{m1, m2}[j] = (1/hz) \sum_{\alpha < N_e} c_{\alpha}(m1, j) c_{\alpha}(m2, j)
+    let mut p_loc = vec![vec![vec![0.0_f64; n_grid]; n_channels]; n_channels];
+    for r in 0..n_electrons {
+        let col = ord0[r];
+        for m1 in 0..n_channels {
+            for m2 in 0..n_channels {
+                for j in 0..n_grid {
+                    p_loc[m1][m2][j] +=
+                        eig0.eigenvectors[(m1 * n_grid + j, col)] * eig0.eigenvectors[(m2 * n_grid + j, col)];
+                }
+            }
+        }
+    }
+
+    let mut e_prev = 0.0_f64;
+    for iter in 1..=max_iter {
+        let mut h_ks = h_core.clone();
+        let mut e_hartree = 0.0;
+        let mut e_xc = 0.0;
+        let mut tr_vxc = 0.0;
+
+        // 1. Hartree potential V_H(m1, j) = \sum_{m2, j'} U_{m1, m2}[|j - j'|] P_{m2, m2}[j']
+        for m1 in 0..n_channels {
+            for i in 0..n_grid {
+                let mut vh = 0.0;
+                for m2 in 0..n_channels {
+                    let u_row = &u_tab[m1][m2];
+                    for j in 0..n_grid {
+                        vh += u_row[i.abs_diff(j)] * p_loc[m2][m2][j];
+                    }
+                }
+                h_ks[(m1 * n_grid + i, m1 * n_grid + i)] += vh;
+                e_hartree += 0.5 * vh * p_loc[m1][m1][i];
+            }
+        }
+
+        // 2. Medin–Lai local magnetic XC potential V_{xc, m1, m2}(z_j):
+        // Note W_m(rho, phi) = (1 / sqrt(2 pi rho_b^2 m!)) s^{m/2} exp(-s/2) exp(-i m phi)
+        // Since P_{m1, m2} is real (xz-plane symmetry), density is symmetric under phi -> -phi, so integrate phi on [0, pi] * 2!
+        let mut fact_inv_sqrt = vec![1.0_f64; n_channels];
+        for m in 1..n_channels {
+            fact_inv_sqrt[m] = fact_inv_sqrt[m - 1] / (m as f64).sqrt();
+        }
+        let norm_perp = 1.0 / (std::f64::consts::TAU * rho_b * rho_b);
+
+        for j in 0..n_grid {
+            let mut vxc_blk = vec![vec![0.0_f64; n_channels]; n_channels];
+            for &(s, ws_exp) in &rad_nodes {
+                for ip in 0..n_phi {
+                    let phi = ((ip as f64) + 0.5) * std::f64::consts::PI / (n_phi as f64);
+                    let w_phi = 2.0 * std::f64::consts::PI / (n_phi as f64); // covers [0, 2*pi] by even symmetry!
+                    // Evaluate radial-angular basis values w_m / exp(-s/2) = sqrt(norm_perp) * s^{m/2} / sqrt(m!) * exp(-i m phi)
+                    let mut n_val = 0.0;
+                    for m1 in 0..n_channels {
+                        let a1 = s.powf(0.5 * (m1 as f64)) * fact_inv_sqrt[m1];
+                        n_val += norm_perp * a1 * a1 * (-s).exp() * (p_loc[m1][m1][j] / hz);
+                        for m2 in (m1 + 1)..n_channels {
+                            let a2 = s.powf(0.5 * (m2 as f64)) * fact_inv_sqrt[m2];
+                            let cphi = (((m1 as isize - m2 as isize) as f64) * phi).cos();
+                            n_val += 2.0 * norm_perp * a1 * a2 * (-s).exp() * cphi * (p_loc[m1][m2][j] / hz);
+                        }
+                    }
+                    if n_val > 1e-28 {
+                        let (eps_xc, mu_xc) = medin_lai_xc_local(n_val, b_au, include_corr);
+                        let w_ang = w_phi / std::f64::consts::TAU;
+                        let vol_weight = hz * (rho_b * rho_b) * (ws_exp / (-s).exp().max(1e-300)) * w_phi;
+                        e_xc += vol_weight * n_val * eps_xc;
+
+                        for m1 in 0..n_channels {
+                            let a1 = s.powf(0.5 * (m1 as f64)) * fact_inv_sqrt[m1];
+                            for m2 in m1..n_channels {
+                                let a2 = s.powf(0.5 * (m2 as f64)) * fact_inv_sqrt[m2];
+                                let cphi = (((m1 as isize - m2 as isize) as f64) * phi).cos();
+                                vxc_blk[m1][m2] += w_ang * ws_exp * a1 * a2 * cphi * mu_xc;
+                            }
+                        }
+                    }
+                }
+            }
+            for m1 in 0..n_channels {
+                for m2 in m1..n_channels {
+                    let v = vxc_blk[m1][m2];
+                    h_ks[(m1 * n_grid + j, m2 * n_grid + j)] += v;
+                    if m1 != m2 {
+                        h_ks[(m2 * n_grid + j, m1 * n_grid + j)] += v;
+                    }
+                    let mult = if m1 == m2 { 1.0 } else { 2.0 };
+                    tr_vxc += mult * v * p_loc[m1][m2][j];
+                }
+            }
+        }
+
+        let eig = h_ks.symmetric_eigen();
+        let mut ord: Vec<usize> = (0..dim).collect();
+        ord.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
+
+        let sum_eps: f64 = ord.iter().take(n_electrons).map(|&c| eig.eigenvalues[c]).sum();
+        let e_elec = sum_eps - e_hartree + e_xc - tr_vxc;
+
+        let mut new_p = vec![vec![vec![0.0_f64; n_grid]; n_channels]; n_channels];
+        for r in 0..n_electrons {
+            let col = ord[r];
+            for m1 in 0..n_channels {
+                for m2 in 0..n_channels {
+                    for j in 0..n_grid {
+                        new_p[m1][m2][j] +=
+                            eig.eigenvectors[(m1 * n_grid + j, col)] * eig.eigenvectors[(m2 * n_grid + j, col)];
+                    }
+                }
+            }
+        }
+
+        if iter > 1 && (e_elec - e_prev).abs() < energy_tol {
+            return Ok(e_elec + e_nuc);
+        }
+        let mix = 0.35_f64;
+        for m1 in 0..n_channels {
+            for m2 in 0..n_channels {
+                for j in 0..n_grid {
+                    p_loc[m1][m2][j] = (1.0 - mix) * new_p[m1][m2][j] + mix * p_loc[m1][m2][j];
+                }
+            }
+        }
+        e_prev = e_elec;
+    }
+
+    Ok(e_prev + e_nuc)
+}
+
+/// Medin & Lai (2006 I, Eqs. 23–27) local magnetic exchange-correlation energy per electron
+/// $\varepsilon_{\text{exc}}(n)$ and chemical potential $\mu_{\text{exc}}(n) = \frac{\partial(n\varepsilon_{\text{exc}})}{\partial n}$
+/// in the lowest Landau level ($n_L = 0$), in atomic units!
+pub fn medin_lai_xc_local(n: f64, b_au: f64, include_corr: bool) -> (f64, f64) {
+    if n <= 1e-30 {
+        return (0.0, 0.0);
+    }
+    let pi = std::f64::consts::PI;
+    let rho2 = 1.0 / b_au;
+    let rho6 = rho2 * rho2 * rho2;
+    let t = 2.0 * pi.powi(4) * rho6 * n * n;
+    const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
+
+    // Danz & Glasser (1971) / Medin & Lai (2006) F(t) and F'(t):
+    let (f_t, fp_t) = if t < 0.015 {
+        let l4t = (4.0 * t).ln();
+        let f = (3.0 - EULER_GAMMA - l4t)
+            + (2.0 * t / 3.0) * (13.0 / 6.0 - EULER_GAMMA - l4t)
+            + (8.0 * t * t / 15.0) * (67.0 / 30.0 - EULER_GAMMA - l4t);
+        // f_comb = F(t) + t F'(t) directly from exact series:
+        // F(t) + t F'(t) = (2 - gamma - ln 4t) + (2t/3)*(19/6 - 2 gamma - 2 ln 4t) + (8 t^2 / 15)*(107/30 - 3 gamma - 3 ln 4t)
+        let f_plus_tfp = (2.0 - EULER_GAMMA - l4t)
+            + (2.0 * t / 3.0) * (19.0 / 6.0 - 2.0 * EULER_GAMMA - 2.0 * l4t)
+            + (8.0 * t * t / 15.0) * (107.0 / 30.0 - 3.0 * EULER_GAMMA - 3.0 * l4t);
+        (f, (f_plus_tfp - f) / t.max(1e-300))
+    } else {
+        // Exact Gauss-Legendre integration via x = s / (1 - s) on s in (0, 1):
+        let f = 4.0
+            * integrate_q_halfline(4.0 * t, 0.0, |x| {
+                if x < 1e-6 {
+                    1.0 - x * x / 3.0 + (1.0 + 1.0 / (x * x).max(1e-30)).ln() * (-0.5) // wait: near x -> 0, atan(x)/x ~ 1, -0.5 ln(1 + 1/x^2) ~ ln(x)
+                } else {
+                    x.atan() / x - 0.5 * (1.0 + 1.0 / (x * x)).ln()
+                }
+            });
+        // Even cleaner & nonsingular at x=0: split [0, 1] and [1, inf) or note at x -> 0, ln(1 + 1/x^2) has integrable -ln(x) singularity!
+        // Substitute x = u^2 so dx = 2u du removes the x=0 logarithmic singularity completely ($2u \ln u \to 0$)!!
+        let _ = f;
+        let f_smooth = 4.0
+            * integrate_q_halfline(0.0, 0.0, |u| {
+                let x = u * u;
+                let exp_term = (-4.0 * t * x * x).exp();
+                if exp_term < 1e-25 || u < 1e-14 {
+                    0.0
+                } else {
+                    let ker = x.atan() / x - 0.5 * (1.0 + 1.0 / (x * x)).ln();
+                    2.0 * u * ker * exp_term
+                }
+            });
+        let tfp_smooth = -16.0
+            * t
+            * integrate_q_halfline(0.0, 0.0, |u| {
+                let x = u * u;
+                let exp_term = (-4.0 * t * x * x).exp();
+                if exp_term < 1e-25 || u < 1e-14 {
+                    0.0
+                } else {
+                    let ker = x.atan() / x - 0.5 * (1.0 + 1.0 / (x * x)).ln();
+                    2.0 * u * x * x * ker * exp_term
+                }
+            });
+        (f_smooth, tfp_smooth / t)
+    };
+
+    let eps_ex = -pi * rho2 * n * f_t;
+    let mu_ex = -2.0 * pi * rho2 * n * (f_t + t * fp_t);
+
+    if !include_corr {
+        return (eps_ex, mu_ex);
+    }
+
+    // Skudlarski & Vignale (1993) / Medin & Lai Eq. 27 RPA correlation in n_L = 0:
+    let rho_inv = b_au.sqrt();
+    let t_over_b_18 = (t / b_au).powf(0.125);
+    let t_18 = t.powf(0.125);
+    let eps_corr = -rho_inv * 0.595 * t_over_b_18 * (1.0 - 1.009 * t_18);
+    let mu_corr = -rho_inv * 0.595 * t_over_b_18 * (1.25 - 1.5 * 1.009 * t_18);
+
+    (eps_ex + eps_corr, mu_ex + mu_corr)
+}
+
 fn factorial_ratio(m_min: usize, m_max: usize) -> f64 {
     let mut r = 1.0;
     for k in (m_min + 1)..=m_max {

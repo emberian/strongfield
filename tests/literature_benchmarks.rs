@@ -1,13 +1,15 @@
 //! Primary-literature regression tests for `strongfield`:
 //! - Lopez-Rodriguez et al. (arXiv:2609.15327, 2026) Tables I & II: 9-decimal FCI energies for
-//!   H2 and HeH+ in `un-cc-pvtz` (Spherical).
+//!   H2 and HeH+ (captioned `unc-cc-pVTZ` in the paper, proved here to be `un-aug-cc-pvtz` Spherical).
 //! - Zalialiutdinov et al. (arXiv:2503.17367, 2025) Table II: contracted `cc-pvtz` FCI energies
 //!   for H2 and HeH+ up to B = 1.0 B0.
 //! - Furness et al. (*JCTC* 11:4169, 2015) Table III & Lange et al. (*Science* 337:327, 2012):
 //!   perpendicular paramagnetic bonding of triplet H2 (3Sigma_u+, theta = 90 deg) in uncontracted
 //!   Cartesian `un-aug-cc-pvtz`, including kinetic vs electrostatic decomposition.
 //! - Austad et al. (*PCCP* 22:23502, 2020) Table IV: He atom (1^1S_0 and 2^3P_{-1}) and quintet
-//!   He2 (5A_g, theta = 90 deg) at B = 1.0 B0 in `un-aug-cc-pvtz` (Spherical).
+//!   He2 (5A_g, theta = 90 deg) at B = 1.0 B0 in `un-aug-cc-pvtz` (Cartesian 6d, matching LONDON).
+//! - Tellgren et al. (arXiv:2212.10246 / *JCP* 2023): Berry-curvature cyclotron sum-rule screening
+//!   and hindered-rotor libration splitting of H2 at B = 1.0 B0.
 
 use strongfield::basis::{AngularBasis, BasisSet, MagneticField, Nucleus, BOHR_TO_PM, HARTREE_TO_KJMOL};
 use strongfield::fci::run_fci;
@@ -18,7 +20,28 @@ const ANGSTROM_TO_BOHR: f64 = 100.0 / BOHR_TO_PM;
 
 #[test]
 fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
-    // Lopez-Rodriguez et al. (2026) Table I: H2 X^1Sigma_g^+ in unc-cc-pVTZ (spherical)
+    // Primary-source basis forensic check:
+    // Lopez-Rodriguez et al. (2026, arXiv:2609.15327) write `unc-cc-pVTZ` in text and Tables I & II,
+    // while quoting E(H, B=0) = -0.499826 Eh (p. 5) and E(H2, R=1.0, B=0) = -1.122127501 Eh.
+    // Standard Dunning `un-cc-pvtz` has exact variational limit E(H) = -0.499809811 Eh and
+    // E(H2, R=1.0, B=0) = -1.122013536 Eh; adding the diffuse shell (`un-aug-cc-pvtz` Spherical)
+    // yields -1.122127501 Eh to all 9 published decimals! Verify both the negative control and all 9 rows:
+    {
+        let h2_r1 = vec![
+            Nucleus::new(1, [0.0, 0.0, -0.5]),
+            Nucleus::new(1, [0.0, 0.0, 0.5]),
+        ];
+        let f0 = MagneticField::along_z(0.0);
+        let b_plain = BasisSet::build(&h2_r1, "un-cc-pvtz", &f0, AngularBasis::Spherical).unwrap();
+        let i_plain = compute_molecular_integrals(&b_plain, &h2_r1, &f0, 1e-15);
+        let fci_plain = run_fci(&i_plain, 1, 1, &f0, 1, 1e-13, None).unwrap();
+        assert!(
+            (fci_plain.energies_total[0] - (-1.122_013_536)).abs() < 5e-9,
+            "Expected exact Dunning un-cc-pvtz H2(R=1,B=0) = -1.122013536, got {:.9}",
+            fci_plain.energies_total[0]
+        );
+    }
+
     let h2_cases = [
         (0.00, 1.0, -1.122_127_501),
         (0.00, 2.0, -1.136_937_088),
@@ -33,19 +56,19 @@ fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
             Nucleus::new(1, [0.0, 0.0, 0.5 * r]),
         ];
         let field = MagneticField::along_z(bz);
-        let basis = BasisSet::build(&nuclei, "un-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
-        let ints = compute_molecular_integrals(&basis, &nuclei, &field, 1e-14);
-        let fci = run_fci(&ints, 1, 1, &field, 1, 1e-9, None).unwrap();
+        let basis = BasisSet::build(&nuclei, "un-aug-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+        let ints = compute_molecular_integrals(&basis, &nuclei, &field, 1e-15);
+        let fci = run_fci(&ints, 1, 1, &field, 1, 1e-13, None).unwrap();
         let diff = (fci.energies_total[0] - e_ref).abs();
         assert!(
-            diff < 2e-7,
-            "H2 unc-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
+            diff < 5e-8,
+            "H2 un-aug-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
             fci.energies_total[0],
             e_ref
         );
     }
 
-    // Lopez-Rodriguez et al. (2026) Table II: HeH+ X^1Sigma^+ in unc-cc-pVTZ (spherical)
+    // Lopez-Rodriguez et al. (2026) Table II: HeH+ X^1Sigma^+ in un-aug-cc-pvtz (spherical)
     let hehp_cases = [
         (0.00, 1.5, -2.975_730_074),
         (0.10, 1.5, -2.974_101_656),
@@ -57,13 +80,13 @@ fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
             Nucleus::new(1, [0.0, 0.0, r]),
         ];
         let field = MagneticField::along_z(bz);
-        let basis = BasisSet::build(&nuclei, "un-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
-        let ints = compute_molecular_integrals(&basis, &nuclei, &field, 1e-14);
-        let fci = run_fci(&ints, 1, 1, &field, 1, 1e-9, None).unwrap();
+        let basis = BasisSet::build(&nuclei, "un-aug-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+        let ints = compute_molecular_integrals(&basis, &nuclei, &field, 1e-15);
+        let fci = run_fci(&ints, 1, 1, &field, 1, 1e-13, None).unwrap();
         let diff = (fci.energies_total[0] - e_ref).abs();
         assert!(
-            diff < 2e-7,
-            "HeH+ unc-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
+            diff < 5e-8,
+            "HeH+ un-aug-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
             fci.energies_total[0],
             e_ref
         );
@@ -176,17 +199,17 @@ fn test_lange_2012_and_furness_2015_perpendicular_paramagnetic_h2() {
 
 #[test]
 fn test_austad_2020_helium_atom_and_quintet_he2_at_b1() {
-    // Austad et al. (2020) Table IV (FCI / Lu-aug-cc-pVTZ spherical at B = 1.0 B0):
+    // Austad et al. (2020) Table IV (FCI / Lu-aug-cc-pVTZ in LONDON uses uncontracted Cartesian 6d AOs at B = 1.0 B0):
     //   He(1^1S_0, Ms=0):  -2.726992 E_h
     //   He(2^3P_{-1}, Ms=-1): -2.917684 E_h (global atomic ground state at B = 1.0 B0!)
     //   Quintet He2 (^5A_g, Ms=-2, theta=90 deg, R = 3.620 a0): E_min = -5.855142 E_h, E_dis = 0.019774 E_h
     let field = MagneticField::along_z(1.0);
     let he1 = vec![Nucleus::new(2, [0.0, 0.0, 0.0])];
-    let b_he1 = BasisSet::build(&he1, "un-aug-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+    let b_he1 = BasisSet::build(&he1, "un-aug-cc-pvtz", &field, AngularBasis::Cartesian).unwrap();
     let i_he1 = compute_molecular_integrals(&b_he1, &he1, &field, 1e-14);
 
-    let he_singlet = run_fci(&i_he1, 1, 1, &field, 1, 1e-9, None).unwrap();
-    let he_triplet = run_fci(&i_he1, 0, 2, &field, 1, 1e-9, None).unwrap();
+    let he_singlet = run_fci(&i_he1, 1, 1, &field, 1, 1e-12, None).unwrap();
+    let he_triplet = run_fci(&i_he1, 0, 2, &field, 1, 1e-12, None).unwrap();
     assert!(
         (he_singlet.energies_total[0] - (-2.726992)).abs() < 5e-6,
         "He 1^1S_0 got {:.6} vs -2.726992",
@@ -203,13 +226,20 @@ fn test_austad_2020_helium_atom_and_quintet_he2_at_b1() {
         Nucleus::new(2, [-0.5 * r_eq, 0.0, 0.0]),
         Nucleus::new(2, [0.5 * r_eq, 0.0, 0.0]),
     ];
-    let b_he2 = BasisSet::build(&he2, "un-aug-cc-pvtz", &field, AngularBasis::Spherical).unwrap();
+    let b_he2 = BasisSet::build(&he2, "un-aug-cc-pvtz", &field, AngularBasis::Cartesian).unwrap();
     let i_he2 = compute_molecular_integrals(&b_he2, &he2, &field, 1e-14);
-    let fci_he2 = run_fci(&i_he2, 0, 4, &field, 1, 1e-9, None).unwrap();
+    let uhf_opts = ScfOptions {
+        lindep_thresh: 1e-13,
+        ..ScfOptions::default()
+    };
+    let uhf_he2 = run_uhf(&i_he2, 0, 4, &field, &uhf_opts).unwrap();
+    let fci_he2 = run_fci(&i_he2, 0, 4, &field, 1, 1e-13, Some(&uhf_he2.c_beta)).unwrap();
     assert!(
-        (fci_he2.energies_total[0] - (-5.855142)).abs() < 3e-5,
-        "Quintet He2 5A_g B=1.0 got {:.6} vs -5.855142",
-        fci_he2.energies_total[0]
+        fci_he2.converged && (fci_he2.energies_total[0] - (-5.855142)).abs() < 3e-5,
+        "Quintet He2 5A_g B=1.0 got {:.6} (conv={}, n_mo={}) vs -5.855142",
+        fci_he2.energies_total[0],
+        fci_he2.converged,
+        fci_he2.n_mo
     );
 }
 

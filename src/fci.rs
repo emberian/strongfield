@@ -33,7 +33,18 @@ pub struct FciResult {
     /// (verifies Lange et al. 2012's kinetic-energy mechanism of paramagnetic bonding!).
     pub ground_kinetic_mag: f64,
     pub ground_electrostatic_total: f64,
+    /// Ground-state CI vector in the requested (n_alpha, n_beta) determinant basis,
+    /// stored alpha-string-major: ground_ci[i_a * det_beta.len() + i_b].
+    pub ground_ci: Vec<Complex64>,
+    /// Occupied-orbital bitstrings of the requested alpha determinant strings.
+    pub det_alpha: Vec<u128>,
+    /// Occupied-orbital bitstrings of the requested beta determinant strings.
+    pub det_beta: Vec<u128>,
+    /// The MO coefficient matrix actually used for the AO-to-MO transform
+    /// (canonical core-H eigenbasis when c_mo_opt = None).
+    pub mo_coeffs: DMatrix<Complex64>,
 }
+
 
 /// Orthonormal MO-transformed 1-electron and 2-electron complex integrals.
 pub struct MoIntegrals {
@@ -701,6 +712,8 @@ pub fn run_fci(
         let gs_spatial_elec = eig.eigenvalues[gs_idx];
         let gs_electrostatic = (gs_spatial_elec - gs_kin) + ints.e_nuc;
 
+        let (det_alpha, det_beta, ground_ci) =
+            physical_det_basis(n_alpha, n_beta, na_str, nb_str, &str_a, &str_b, &gs_vec);
         return Ok(FciResult {
             energies_total,
             energies_elec,
@@ -711,6 +724,10 @@ pub fn run_fci(
             converged: true,
             ground_kinetic_mag: gs_kin,
             ground_electrostatic_total: gs_electrostatic,
+            ground_ci,
+            det_alpha,
+            det_beta,
+            mo_coeffs: c_mo.clone(),
         });
     }
 
@@ -864,6 +881,9 @@ pub fn run_fci(
     let energies_elec: Vec<f64> = ritz_vals.iter().map(|&e| e + e_spin_zeeman).collect();
     let energies_total: Vec<f64> = energies_elec.iter().map(|&e| e + ints.e_nuc).collect();
 
+    let (det_alpha, det_beta, ground_ci) = physical_det_basis(
+        n_alpha, n_beta, na_str, nb_str, &str_a, &str_b, &ritz_vecs[0],
+    );
     Ok(FciResult {
         energies_total,
         energies_elec,
@@ -874,7 +894,37 @@ pub fn run_fci(
         converged,
         ground_kinetic_mag: gs_kin,
         ground_electrostatic_total: gs_electrostatic,
+        ground_ci,
+        det_alpha,
+        det_beta,
+        mo_coeffs: c_mo.clone(),
     })
+}
+
+/// Reorder the internal (na_work >= nb_work) determinant basis into the caller-requested
+/// (n_alpha, n_beta) alpha-major basis. When n_alpha < n_beta the solver swaps the spin
+/// channels (str_a holds the physical beta strings), so the ground-state vector is
+/// transposed into ground_ci[i_alpha_phys * n_beta_str + i_beta_phys].
+fn physical_det_basis(
+    n_alpha: usize,
+    n_beta: usize,
+    na_str: usize,
+    nb_str: usize,
+    str_a: &[u128],
+    str_b: &[u128],
+    work_vec: &[Complex64],
+) -> (Vec<u128>, Vec<u128>, Vec<Complex64>) {
+    if n_alpha < n_beta {
+        let mut pc = vec![Complex64::new(0.0, 0.0); na_str * nb_str];
+        for ia in 0..na_str {
+            for ib in 0..nb_str {
+                pc[ib * na_str + ia] = work_vec[ia * nb_str + ib];
+            }
+        }
+        (str_b.to_vec(), str_a.to_vec(), pc)
+    } else {
+        (str_a.to_vec(), str_b.to_vec(), work_vec.to_vec())
+    }
 }
 
 #[inline]

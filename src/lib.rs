@@ -10,4 +10,5 @@ pub mod landau;
 pub mod monopole;
 pub mod reactions;
 pub mod scf;
+pub mod spin_crossing;
 pub mod vibrations;

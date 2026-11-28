@@ -1,0 +1,6 @@
+R=3.300 n_ao=56 n_mo=56 n_det=367290 UHF=-5.83791449 conv=true it=10 t=494.8s
+   root 0: E=-5.851821998 residual=2.78e-9
+R=3.400 n_ao=56 n_mo=56 n_det=367290 UHF=-5.83977064 conv=true it=10 t=543.6s
+   root 0: E=-5.853536748 residual=2.80e-9
+R=3.500 n_ao=56 n_mo=56 n_det=367290 UHF=-5.84091795 conv=true it=10 t=491.8s
+   root 0: E=-5.854530977 residual=2.78e-9

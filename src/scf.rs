@@ -460,10 +460,12 @@ fn run_uhf_single(
     mut p_a: DMatrix<Complex64>,
     mut p_b: DMatrix<Complex64>,
 ) -> UHFResult {
+    // Spin-Zeeman term: (g_s / 2) B . s_i = +/- (g_s / 4) |B| per alpha/beta electron,
+    // giving total E_SZ = (g_s / 2) |B| M_s = 0.25 * g_spin * |B| * (N_alpha - N_beta).
     let b_mag = field.magnitude();
-    let zeeman_shift_alpha = 0.5 * field.g_spin * b_mag;
-    let zeeman_shift_beta = -0.5 * field.g_spin * b_mag;
-    let e_spin_zeeman = 0.5 * field.g_spin * b_mag * ((n_alpha as f64) - (n_beta as f64));
+    let zeeman_shift_alpha = 0.25 * field.g_spin * b_mag;
+    let zeeman_shift_beta = -0.25 * field.g_spin * b_mag;
+    let e_spin_zeeman = 0.25 * field.g_spin * b_mag * ((n_alpha as f64) - (n_beta as f64));
 
     let mut diis_a = ComplexDiis::new(8);
     let mut diis_b = ComplexDiis::new(8);

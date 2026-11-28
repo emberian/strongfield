@@ -492,7 +492,7 @@ pub fn run_fci(
     };
 
     let b_mag = field.magnitude();
-    let e_spin_zeeman = 0.5 * field.g_spin * b_mag * ((n_alpha as f64) - (n_beta as f64));
+    let e_spin_zeeman = 0.25 * field.g_spin * b_mag * ((n_alpha as f64) - (n_beta as f64));
     let k_roots = n_roots.min(n_det).max(1);
 
     // Small determinant spaces: build exact dense Hermitian matrix and diagonalize directly!

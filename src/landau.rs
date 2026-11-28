@@ -526,58 +526,35 @@ pub fn medin_lai_xc_local(n: f64, b_au: f64, include_corr: bool) -> (f64, f64) {
     const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
 
     // Danz & Glasser (1971) / Medin & Lai (2006) F(t) and F'(t):
-    let (f_t, fp_t) = if t < 0.015 {
-        let l4t = (4.0 * t).ln();
-        let f = (3.0 - EULER_GAMMA - l4t)
-            + (2.0 * t / 3.0) * (13.0 / 6.0 - EULER_GAMMA - l4t)
-            + (8.0 * t * t / 15.0) * (67.0 / 30.0 - EULER_GAMMA - l4t);
-        // f_comb = F(t) + t F'(t) directly from exact series:
-        // F(t) + t F'(t) = (2 - gamma - ln 4t) + (2t/3)*(19/6 - 2 gamma - 2 ln 4t) + (8 t^2 / 15)*(107/30 - 3 gamma - 3 ln 4t)
-        let f_plus_tfp = (2.0 - EULER_GAMMA - l4t)
-            + (2.0 * t / 3.0) * (19.0 / 6.0 - 2.0 * EULER_GAMMA - 2.0 * l4t)
-            + (8.0 * t * t / 15.0) * (107.0 / 30.0 - 3.0 * EULER_GAMMA - 3.0 * l4t);
-        (f, (f_plus_tfp - f) / t.max(1e-300))
+    let (f_t, t_fp) = if t < 1e-4 {
+        let log = (4.0*t).ln() + EULER_GAMMA;
+        let a = 13.0/6.0 - log;
+        let b = 67.0/30.0 - log;
+        (3.0-log+(2.0*t/3.0)*a+(8.0*t*t/15.0)*b,
+         -1.0+(2.0*t/3.0)*(a-1.0)+(8.0*t*t/15.0)*(2.0*b-1.0))
     } else {
-        // Exact Gauss-Legendre integration via x = s / (1 - s) on s in (0, 1):
-        let f = 4.0
-            * integrate_q_halfline(4.0 * t, 0.0, |x| {
-                if x < 1e-6 {
-                    1.0 - x * x / 3.0 + (1.0 + 1.0 / (x * x).max(1e-30)).ln() * (-0.5) // wait: near x -> 0, atan(x)/x ~ 1, -0.5 ln(1 + 1/x^2) ~ ln(x)
-                } else {
-                    x.atan() / x - 0.5 * (1.0 + 1.0 / (x * x)).ln()
+        // Eq. 24, y = 2 sqrt(t) x = s². Differentiation at fixed x
+        // inserts -y² in t F'(t). Both moments use the same quadrature.
+        let mut f = 0.0;
+        let mut tfp = 0.0;
+        let rt = t.sqrt();
+        for panel in 0..12 {
+            for (&node,&weight) in GL16_X.iter().zip(&GL16_W) {
+                for sign in [-1.,1.] {
+                    let s = (panel as f64+0.5+0.5*sign*node)*0.25;
+                    let y = s*s;
+                    let x = y/(2.0*rt);
+                    let kernel = (1.0/x).atan()-0.5*x*(1.0/(x*x)).ln_1p();
+                    let v = 0.5*weight*s/rt*(-y*y).exp()*kernel;
+                    f += v;
+                    tfp -= y*y*v;
                 }
-            });
-        // Even cleaner & nonsingular at x=0: split [0, 1] and [1, inf) or note at x -> 0, ln(1 + 1/x^2) has integrable -ln(x) singularity!
-        // Substitute x = u^2 so dx = 2u du removes the x=0 logarithmic singularity completely ($2u \ln u \to 0$)!!
-        let _ = f;
-        let f_smooth = 4.0
-            * integrate_q_halfline(0.0, 0.0, |u| {
-                let x = u * u;
-                let exp_term = (-4.0 * t * x * x).exp();
-                if exp_term < 1e-25 || u < 1e-14 {
-                    0.0
-                } else {
-                    let ker = x.atan() / x - 0.5 * (1.0 + 1.0 / (x * x)).ln();
-                    2.0 * u * ker * exp_term
-                }
-            });
-        let tfp_smooth = -16.0
-            * t
-            * integrate_q_halfline(0.0, 0.0, |u| {
-                let x = u * u;
-                let exp_term = (-4.0 * t * x * x).exp();
-                if exp_term < 1e-25 || u < 1e-14 {
-                    0.0
-                } else {
-                    let ker = x.atan() / x - 0.5 * (1.0 + 1.0 / (x * x)).ln();
-                    2.0 * u * x * x * ker * exp_term
-                }
-            });
-        (f_smooth, tfp_smooth / t)
+            }
+        }
+        (f,tfp)
     };
-
-    let eps_ex = -pi * rho2 * n * f_t;
-    let mu_ex = -2.0 * pi * rho2 * n * (f_t + t * fp_t);
+    let eps_ex = -pi*rho2*n*f_t;
+    let mu_ex = -2.0*pi*rho2*n*(f_t+t_fp);
 
     if !include_corr {
         return (eps_ex, mu_ex);

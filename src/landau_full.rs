@@ -69,7 +69,7 @@ pub fn form_factor(a: Channel, b: Channel, q: f64, phi: f64) -> C {
     C::from_polar(hankel(a, b, q), d.abs() as f64 * PI / 2. + d as f64 * phi)
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Basis {
     pub b: f64,
     pub n_max: usize,
@@ -123,14 +123,11 @@ impl Basis {
     }
 }
 
-fn repulsion(nuclei: &[Nucleus], length: f64) -> Result<f64, String> {
+fn repulsion(nuclei: &[Nucleus]) -> Result<f64, String> {
     let mut e = 0.;
     for (i, a) in nuclei.iter().enumerate() {
-        if !a.charge.is_finite()
-            || !a.position.iter().all(|x| x.is_finite())
-            || a.position[2].abs() > length / 2.
-        {
-            return Err("invalid nucleus or nucleus outside longitudinal box".into());
+        if !a.charge.is_finite() || !a.position.iter().all(|x| x.is_finite()) {
+            return Err("nonfinite nuclear charge or position".into());
         }
         for b in &nuclei[..i] {
             let r = (0..3)
@@ -148,6 +145,13 @@ fn repulsion(nuclei: &[Nucleus], length: f64) -> Result<f64, String> {
 
 /// C_j = (1/L) integral cos(j pi x/L) exp(-k|x-X|) dx, x in [0,L].
 fn nuclear_moment(j: usize, k: f64, x: f64, length: f64) -> f64 {
+    if x < 0. {
+        return (k * x).exp() * nuclear_moment(j, k, 0., length);
+    }
+    if x > length {
+        let sign = if j % 2 == 0 { 1. } else { -1. };
+        return sign * (-k * (x - length)).exp() * nuclear_moment(j, k, 0., length);
+    }
     if j == 0 {
         return -((-k * x).exp_m1() + (-k * (length - x)).exp_m1()) / (k * length);
     }
@@ -180,7 +184,7 @@ pub struct OneBody {
 impl OneBody {
     pub fn new(basis: Basis, nuclei: &[Nucleus]) -> Result<Self, String> {
         basis.validate()?;
-        let nuclear_energy = repulsion(nuclei, basis.length)?;
+        let nuclear_energy = repulsion(nuclei)?;
         let channels = basis.channels();
         let nz = basis.nz;
         let mut pairs = vec![];
@@ -204,6 +208,26 @@ impl OneBody {
             .map(|n| n.position[0].hypot(n.position[1]))
             .fold(0., f64::max);
         let rule = basis.quadrature(radius);
+        let n_osc =
+            basis.n_max + basis.m_min.unsigned_abs().max(basis.m_max.unsigned_abs()) as usize + 1;
+        let radial = DMatrix::from_fn(n_osc * n_osc, rule.len(), |r, i| {
+            displacement(r / n_osc, r % n_osc, rule[i].0.powi(2) / (2. * basis.b))
+        });
+        let factors: Vec<_> = pairs
+            .iter()
+            .map(|p| {
+                let (a, c) = (channels[p.a], channels[p.b]);
+                let (u, v) = a.circular();
+                let (s, t) = c.circular();
+                let d = a.m.abs_diff(c.m) as usize;
+                let sign = if (u.abs_diff(s) + v.abs_diff(t) - d) % 4 == 0 {
+                    1.
+                } else {
+                    -1.
+                };
+                (u * n_osc + s, v * n_osc + t, d, sign)
+            })
+            .collect();
         for nuc in nuclei {
             let [x, y, z] = nuc.position;
             let rho = x.hypot(y);
@@ -213,26 +237,26 @@ impl OneBody {
                 libm::jn(d as i32, rule[i].0 * rho)
             });
             let ff = DMatrix::from_fn(pairs.len(), rule.len(), |p, i| {
-                let row = &pairs[p];
-                let (a, b) = (channels[row.a], channels[row.b]);
-                let d = a.m.abs_diff(b.m) as usize;
-                if rho == 0. && d != 0 {
-                    0.
-                } else {
-                    -nuc.charge * rule[i].1 * hankel(a, b, rule[i].0 / basis.b.sqrt()) * jn[(i, d)]
-                }
+                let (u, v, d, sign) = factors[p];
+                -nuc.charge * rule[i].1 * sign * radial[(u, i)] * radial[(v, i)] * jn[(i, d)]
             });
             let moments = DMatrix::from_fn(rule.len(), 2 * nz + 1, |i, j| {
                 nuclear_moment(j, rule[i].0, z + basis.length * 0.5, basis.length)
             });
             let values = ff * moments;
             for (i, row) in pairs.iter_mut().enumerate() {
-                let phase = C::from_polar(1., (channels[row.b].m - channels[row.a].m) as f64 * phi);
+                let d = channels[row.b].m - channels[row.a].m;
+                let phase = if y == 0. {
+                    C::from(if x < 0. && d % 2 != 0 { -1. } else { 1. })
+                } else {
+                    C::from_polar(1., d as f64 * phi)
+                };
                 for (j, v) in row.values.iter_mut().enumerate() {
                     *v += phase * values[(i, j)];
                 }
             }
         }
+        pairs.retain(|r| r.values.iter().any(|&z| z != C::default()));
         let kinetic = channels
             .iter()
             .flat_map(|a| {
@@ -295,12 +319,19 @@ impl OneBody {
     }
 
     pub fn apply(&self, c: &DVector<C>) -> DVector<C> {
+        self.apply_from(c, None)
+    }
+    fn apply_from(&self, c: &DVector<C>, m: Option<i32>) -> DVector<C> {
+        let active = |ch: usize| m.is_none_or(|x| self.channels[ch].m == x);
         let nz = self.basis.nz;
         let stride = self.grid / 2;
         let mut buf = vec![C::default(); self.grid];
         let mut x = vec![C::default(); stride * self.channels.len()];
         let mut y = vec![C::default(); x.len()];
         for (ch, xc) in x.chunks_mut(stride).enumerate() {
+            if !active(ch) {
+                continue;
+            }
             buf.fill(C::default());
             for i in 1..=nz {
                 buf[i] = c[ch * nz + i - 1];
@@ -311,10 +342,12 @@ impl OneBody {
         }
         for (a, b, v) in &self.potentials {
             let (ia, ib) = (a * stride, b * stride);
-            for t in 1..stride {
-                y[ia + t] += v[t] * x[ib + t];
+            if active(*b) {
+                for t in 1..stride {
+                    y[ia + t] += v[t] * x[ib + t];
+                }
             }
-            if a != b {
+            if a != b && active(*a) {
                 for t in 1..stride {
                     y[ib + t] += v[t].conj() * x[ia + t];
                 }
@@ -439,12 +472,59 @@ fn davidson(
 mod tests {
     use super::*;
     #[test]
+    fn hydrogen_lll_reference() {
+        let h = OneBody::new(
+            Basis {
+                b: 1.,
+                n_max: 0,
+                m_min: 0,
+                m_max: 0,
+                nz: 80,
+                length: 24.,
+            },
+            &[Nucleus::new(1, [0.; 3])],
+        )
+        .unwrap();
+        let e = h.lowest(None, 1e-9).unwrap().energy - 0.5;
+        assert!((e + 0.681609154).abs() < 2e-5, "LLL spin-down H: {e}");
+    }
+    #[test]
     fn transverse_and_open_box() {
         let g = Channel { n: 0, m: 0 };
         let r = Channel { n: 1, m: 0 };
         let q = 0.83;
         let x = q * q * 0.5;
         assert!((hankel(g, r, q) + x * (-x).exp()).abs() < 1e-14);
+        // Independently integrate oscillator wavefunctions in coordinate space.
+        for (a, c) in [
+            (Channel { n: 1, m: 2 }, Channel { n: 2, m: -1 }),
+            (Channel { n: 2, m: -2 }, Channel { n: 0, m: 1 }),
+            (r, g),
+        ] {
+            let mut real_space = 0.;
+            for panel in 0..64 {
+                for (&node, &w) in GL16_X.iter().zip(&GL16_W) {
+                    for sign in [-1., 1.] {
+                        let t = panel as f64 + 0.5 + 0.5 * sign * node;
+                        let radial = |h: Channel| {
+                            let m = h.m.unsigned_abs() as usize;
+                            let norm = ((h.n + 1)..=(h.n + m)).fold(1., |x, i| x / i as f64).sqrt();
+                            (-0.5 * t).exp()
+                                * t.powf(m as f64 / 2.)
+                                * norm
+                                * crate::landau::assoc_laguerre(h.n, m, t)
+                                * if h.n % 2 == 0 { 1. } else { -1. }
+                        };
+                        real_space += 0.5
+                            * w
+                            * radial(a)
+                            * radial(c)
+                            * libm::jn(a.m.abs_diff(c.m) as i32, q * (2. * t).sqrt());
+                    }
+                }
+            }
+            assert!((real_space - hankel(a, c, q)).abs() < 1e-12);
+        }
         let p = Channel { n: 0, m: 1 };
         assert_eq!(p.energy(10.), 15.);
         assert_eq!(Channel { n: 1, m: -2 }.energy(10.), 15.);
@@ -475,6 +555,34 @@ pub struct Orbital {
     pub m: i32,
     pub z_parity: i32,
     pub coefficients: DVector<f64>,
+}
+
+fn validate_orbitals(basis: Basis, orbitals: &[Orbital]) -> Result<(), String> {
+    if orbitals.is_empty() {
+        return Err("empty orbital contraction".into());
+    }
+    for (i, p) in orbitals.iter().enumerate() {
+        if p.m < basis.m_min
+            || p.m > basis.m_max
+            || p.coefficients.len() != (basis.n_max + 1) * basis.nz
+            || !matches!(p.z_parity, -1 | 1)
+            || !p.coefficients.iter().enumerate().all(|(j, v)| {
+                v.is_finite()
+                    && ((if j % basis.nz % 2 == 0 { 1 } else { -1 }) == p.z_parity
+                        || v.abs() < 1e-12)
+            })
+        {
+            return Err("invalid meridional orbital".into());
+        }
+        if (p.coefficients.norm_squared() - 1.).abs() > 1e-9
+            || orbitals[..i]
+                .iter()
+                .any(|q| q.m == p.m && q.coefficients.dot(&p.coefficients).abs() > 1e-9)
+        {
+            return Err("orbital contraction must be orthonormal".into());
+        }
+    }
+    Ok(())
 }
 
 /// Coulomb Sturmians in each (m,z-parity) block of the azimuthally and
@@ -557,7 +665,8 @@ pub fn sturmians(
 impl OneBody {
     /// Project onto orbitals returned by sturmians. Only the occupied m block
     /// of each basis vector is touched in the primitive matrix contraction.
-    pub fn project(&self, orbitals: &[Orbital]) -> DMatrix<C> {
+    pub fn project(&self, orbitals: &[Orbital]) -> Result<DMatrix<C>, String> {
+        validate_orbitals(self.basis, orbitals)?;
         let ns = (self.basis.n_max + 1) * self.basis.nz;
         let co: Vec<_> = orbitals
             .iter()
@@ -568,14 +677,14 @@ impl OneBody {
             let mut x = DVector::zeros(self.dimension());
             x.rows_mut((p.m - self.basis.m_min) as usize * ns, ns)
                 .copy_from(&co[j]);
-            let hx = self.apply(&x);
+            let hx = self.apply_from(&x, Some(p.m));
             for (i, r) in orbitals[..=j].iter().enumerate() {
                 let v = co[i].dotc(&hx.rows((r.m - self.basis.m_min) as usize * ns, ns));
                 h[(i, j)] = v;
                 h[(j, i)] = v.conj();
             }
         }
-        h
+        Ok(h)
     }
 }
 
@@ -615,16 +724,7 @@ impl Interaction {
         let no = orbitals.len();
         let nr = basis.n_max + 1;
         let nz = basis.nz;
-        if no == 0
-            || orbitals.iter().any(|p| {
-                p.coefficients.len() != nz * nr
-                    || p.m < basis.m_min
-                    || p.m > basis.m_max
-                    || p.z_parity.abs() != 1
-            })
-        {
-            return Err("invalid orbital basis".into());
-        }
+        validate_orbitals(basis, &orbitals)?;
         let rule = basis.quadrature(radius.unwrap_or(0.));
         let nk = rule.len();
         let grid = (4 * nz + 1).next_power_of_two();
@@ -796,8 +896,18 @@ impl Interaction {
         sector: Sector,
         tol: f64,
     ) -> Result<CiResult, String> {
-        let h = one.project(&self.orbitals);
+        if one.basis != self.basis {
+            return Err("one- and two-body primitive bases differ".into());
+        }
+        let h = one.project(&self.orbitals)?;
         let o = &self.orbitals;
+        if [sector.inversion, sector.z_parity]
+            .into_iter()
+            .flatten()
+            .any(|v| v != 1 && v != -1)
+        {
+            return Err("invalid parity sector".into());
+        }
         let tol_sym = 1e-9;
         for p in 0..o.len() {
             for q in 0..p {
@@ -935,7 +1045,7 @@ impl<'a> Surface<'a> {
     pub fn core(&self, nuclei: &[Nucleus]) -> Result<(DMatrix<C>, f64), String> {
         let ints = self.interaction;
         let cfg = ints.basis;
-        let enuc = repulsion(nuclei, cfg.length)?;
+        let enuc = repulsion(nuclei)?;
         let n = ints.orbitals.len();
         let mut h = self.kinetic.clone();
         for nuc in nuclei {
@@ -991,6 +1101,35 @@ impl<'a> Surface<'a> {
         beta: usize,
         tol: f64,
     ) -> Result<HfPoint, String> {
+        self.mean_field(nuclei, alpha, beta, tol, None)
+    }
+
+    /// Spin-down KS with the local LLL gas functional and the complete
+    /// Landau-basis Hartree potential. Refine all three XC integration axes
+    /// with grid_refinement. One electron receives its exact self-interaction cancellation.
+    pub fn medin_lai_ks(
+        &self,
+        nuclei: &[Nucleus],
+        electrons: usize,
+        correlation: bool,
+        grid_refinement: usize,
+        tol: f64,
+    ) -> Result<HfPoint, String> {
+        if electrons <= 1 {
+            return self.hf(nuclei, 0, electrons, tol);
+        }
+        let xc = LocalXc::new(self.interaction, correlation, grid_refinement)?;
+        self.mean_field(nuclei, 0, electrons, tol, Some(&xc))
+    }
+
+    fn mean_field(
+        &self,
+        nuclei: &[Nucleus],
+        alpha: usize,
+        beta: usize,
+        tol: f64,
+        xc: Option<&LocalXc>,
+    ) -> Result<HfPoint, String> {
         let (h, enuc) = self.core(nuclei)?;
         let n = h.nrows();
         if alpha > n || beta > n || !(tol > 0.) {
@@ -1033,8 +1172,11 @@ impl<'a> Surface<'a> {
                     }
                 });
                 let direct = &b.direct * (&da + &db);
-                let ka = &direct - &b.exchange * da;
-                let kb = &direct - &b.exchange * db;
+                let (ka, kb) = if xc.is_some() {
+                    (direct.clone(), direct)
+                } else {
+                    (&direct - &b.exchange * da, &direct - &b.exchange * db)
+                };
                 for (i, &(p, q)) in b.indices.iter().enumerate() {
                     fa[(p, q)] = h[(p, q)] + C::new(ka[(i, 0)], ka[(i, 1)]);
                     fb[(p, q)] = h[(p, q)] + C::new(kb[(i, 0)], kb[(i, 1)]);
@@ -1044,9 +1186,16 @@ impl<'a> Surface<'a> {
                     }
                 }
             }
-            let energy = 0.5
-                * (crate::scf::trace_prod_re(&pa, &(&fa + &h))
-                    + crate::scf::trace_prod_re(&pb, &(&fb + &h)))
+            let mut xc_correction = 0.;
+            if let Some(grid) = xc {
+                let (e, v) = grid.evaluate(&pb);
+                xc_correction = e - 0.5 * crate::scf::trace_prod_re(&pb, &v);
+                fb += v;
+            }
+            let energy = xc_correction
+                + 0.5
+                    * (crate::scf::trace_prod_re(&pa, &(&fa + &h))
+                        + crate::scf::trace_prod_re(&pb, &(&fb + &h)))
                 + enuc
                 + (alpha as f64 - beta as f64) * 0.5 * self.interaction.basis.b;
             let ea = &fa * &pa - &pa * &fa;
@@ -1155,6 +1304,42 @@ mod many_tests {
         }
         let rotated = [Nucleus::new(1, [0.4, 0.3, 0.2])];
         assert!((surface.hf(&rotated, 0, 2, 1e-8).unwrap().energy - hf.energy).abs() < 1e-10);
+    }
+    #[test]
+    fn local_functional_derivative() {
+        for t in [1e-6, 9.9e-5, 1.01e-4, 0.01, 0.1, 1., 8.] {
+            let b: f64 = 42.;
+            let n = (t * b.powi(3) / (2. * PI.powi(4))).sqrt();
+            let delta = 1e-5 * n;
+            for corr in [true, false] {
+                let f = |x| crate::landau::medin_lai_xc_local(x, b, corr);
+                let fd =
+                    ((n + delta) * f(n + delta).0 - (n - delta) * f(n - delta).0) / (2. * delta);
+                assert!((fd - f(n).1).abs() < 1e-7);
+            }
+        }
+        let cfg = Basis {
+            b: 100.,
+            n_max: 1,
+            m_min: -1,
+            m_max: 0,
+            nz: 4,
+            length: 4.,
+        };
+        let geom = [Nucleus::new(2, [0.02, 0.03, 0.])];
+        let ints =
+            Interaction::for_surface(cfg, sturmians(cfg, &geom, 1, 4.).unwrap(), 0.1).unwrap();
+        let surface = Surface::new(&ints).unwrap();
+        let ks = surface.medin_lai_ks(&geom, 2, true, 1, 1e-6).unwrap();
+        let grid = LocalXc::new(&ints, true, 1).unwrap();
+        let (exc, v) = grid.evaluate(&ks.density);
+        let (plus, _) = grid.evaluate(&(&ks.density * C::from(1.00001)));
+        let (minus, _) = grid.evaluate(&(&ks.density * C::from(0.99999)));
+        assert!(
+            exc < 0.
+                && ((plus - minus) / 0.00002 - crate::scf::trace_prod_re(&v, &ks.density)).abs()
+                    < 1e-7
+        );
     }
 }
 
@@ -1279,7 +1464,7 @@ impl Surface<'_> {
     ) -> Result<Vec<[f64; 3]>, String> {
         let ints = self.interaction;
         let cfg = ints.basis;
-        repulsion(nuclei, cfg.length)?;
+        repulsion(nuclei)?;
         let o = &ints.orbitals;
         let mut result = vec![[0.; 3]; nuclei.len()];
         for (a, nuc) in nuclei.iter().enumerate() {
@@ -1298,6 +1483,12 @@ impl Surface<'_> {
             });
             let deriv = DMatrix::from_fn(2 * cfg.nz + 1, ints.rule.len(), |s, i| {
                 let k = ints.rule[i].0;
+                if xx < 0. {
+                    return k * moments[(s, i)];
+                }
+                if xx > cfg.length {
+                    return -k * moments[(s, i)];
+                }
                 let p = s as f64 * PI / cfg.length;
                 let parity = if s % 2 == 0 { 1. } else { -1. };
                 k * (-2. * p * (p * xx).sin()
@@ -1405,5 +1596,151 @@ impl Surface<'_> {
             }
         }
         (azimuthal, occupation)
+    }
+}
+
+/// Fully spin-polarized Medin-Lai local energy and its density derivative.
+/// Real meridional orbital samples and explicit azimuthal Fourier components
+/// avoid storing a three-dimensional quadrature grid for each orbital.
+struct LocalXc {
+    values: DMatrix<f64>,
+    weights: Vec<f64>,
+    m: Vec<i32>,
+    harmonics: DMatrix<C>,
+    table: Vec<(f64, f64)>,
+    b: f64,
+    corr: bool,
+}
+impl LocalXc {
+    fn new(ints: &Interaction, corr: bool, refine: usize) -> Result<Self, String> {
+        if refine == 0 {
+            return Err("XC grid refinement must be positive".into());
+        }
+        let cfg = ints.basis;
+        let o = &ints.orbitals;
+        let max_d = (cfg.m_max - cfg.m_min) as usize;
+        let nphi = (4 * max_d + 8) * refine;
+        let harmonics = DMatrix::from_fn(max_d + 1, nphi, |d, j| {
+            C::from_polar(1., 2. * PI * (d * j) as f64 / nphi as f64)
+        });
+        let nlong = 2 * (cfg.nz + 1) * refine;
+        let nz = cfg.nz;
+        let top = (2.
+            * (2 * cfg.n_max + cfg.m_min.unsigned_abs().max(cfg.m_max.unsigned_abs()) as usize + 1)
+                as f64)
+            .sqrt()
+            + 7.;
+        let panels = (top.ceil() as usize) * refine;
+        let width = top / panels as f64;
+        let mut radial = vec![];
+        for p in 0..panels {
+            for (&q, &w) in GL16_X.iter().zip(&GL16_W) {
+                for sign in [-1., 1.] {
+                    let u = width * (p as f64 + 0.5 + 0.5 * sign * q);
+                    radial.push((
+                        u * u,
+                        w * width * u * 2. * PI / cfg.b * cfg.length / nlong as f64,
+                    ));
+                }
+            }
+        }
+        let mut values = DMatrix::zeros(o.len(), nlong * radial.len());
+        let mut weights = vec![0.; values.ncols()];
+        let sine = DMatrix::from_fn(nz, nlong, |s, z| {
+            (2. / cfg.length).sqrt() * ((s + 1) as f64 * PI * (z as f64 + 0.5) / nlong as f64).sin()
+        });
+        for (p, orb) in o.iter().enumerate() {
+            let axial = DMatrix::from_column_slice(nz, cfg.n_max + 1, orb.coefficients.as_slice())
+                .transpose()
+                * &sine;
+            for (r, &(t, w)) in radial.iter().enumerate() {
+                for n in 0..=cfg.n_max {
+                    let f = displacement(n, n + orb.m.unsigned_abs() as usize, t)
+                        * (cfg.b / (2. * PI)).sqrt()
+                        * if n % 2 == 0 { 1. } else { -1. };
+                    for z in 0..nlong {
+                        values[(p, r * nlong + z)] += f * axial[(n, z)];
+                        weights[r * nlong + z] = w;
+                    }
+                }
+            }
+        }
+        let table = (0..=1520)
+            .map(|i| {
+                let n = (-44. + i as f64 * 0.05).exp();
+                let (e, mu) = crate::landau::medin_lai_xc_local(n, cfg.b, corr);
+                (e, mu - e)
+            })
+            .collect();
+        Ok(Self {
+            values,
+            weights,
+            m: o.iter().map(|p| p.m).collect(),
+            harmonics,
+            table,
+            b: cfg.b,
+            corr,
+        })
+    }
+
+    fn local(&self, n: f64) -> (f64, f64) {
+        if n < 1e-30 {
+            return (0., 0.);
+        }
+        let x = (n.ln() + 44.) / 0.05;
+        if !(0. ..(self.table.len() - 1) as f64).contains(&x) {
+            return crate::landau::medin_lai_xc_local(n, self.b, self.corr);
+        }
+        let i = x as usize;
+        let t = x - i as f64;
+        let (e0, g0) = self.table[i];
+        let (e1, g1) = self.table[i + 1];
+        let a = 3. * (e1 - e0) - 0.05 * (2. * g0 + g1);
+        let b = 2. * (e0 - e1) + 0.05 * (g0 + g1);
+        let e = e0 + t * (0.05 * g0 + t * (a + t * b));
+        (e, e + g0 + t * (2. * a + 3. * t * b) / 0.05)
+    }
+
+    fn evaluate(&self, density: &DMatrix<C>) -> (f64, DMatrix<C>) {
+        let no = density.nrows();
+        let nd = self.harmonics.nrows();
+        let np = self.harmonics.ncols();
+        let mut v = DMatrix::zeros(no, no);
+        let mut energy = 0.;
+        let mut dens = vec![C::default(); nd];
+        let mut mu = vec![C::default(); nd];
+        for (i, u) in self.values.column_iter().enumerate() {
+            dens.fill(C::default());
+            mu.fill(C::default());
+            for p in 0..no {
+                for q in 0..no {
+                    let d = self.m[p] - self.m[q];
+                    if d >= 0 {
+                        dens[d as usize] += density[(p, q)] * (u[p] * u[q]);
+                    }
+                }
+            }
+            let w = self.weights[i] / np as f64;
+            for j in 0..np {
+                let rho = (dens[0].re
+                    + 2. * (1..nd)
+                        .map(|d| (dens[d] * self.harmonics[(d, j)]).re)
+                        .sum::<f64>())
+                .max(0.);
+                let (e, m) = self.local(rho);
+                energy += w * rho * e;
+                for (d, coef) in mu.iter_mut().enumerate() {
+                    *coef += w * m * self.harmonics[(d, j)];
+                }
+            }
+            for p in 0..no {
+                for q in 0..no {
+                    let d = self.m[q] - self.m[p];
+                    let c = mu[d.unsigned_abs() as usize];
+                    v[(p, q)] += if d < 0 { c.conj() } else { c } * (u[p] * u[q]);
+                }
+            }
+        }
+        (energy, v)
     }
 }

@@ -189,7 +189,7 @@ impl ComplexDiis {
 /// Joint two-spin Complex Pulay DIIS accelerator for UHF, solving a single coupled weight vector
 /// $c_j$ over $\operatorname{Re}(\langle \mathbf{e}_i^\alpha, \mathbf{e}_j^\alpha \rangle + \langle \mathbf{e}_i^\beta, \mathbf{e}_j^\beta \rangle)$
 /// so the coupled $\mathbf{J}(\mathbf{P}^\alpha + \mathbf{P}^\beta)$ response stays synchronized.
-struct CoupledUhfDiis {
+pub(crate) struct CoupledUhfDiis {
     max_vecs: usize,
     focks_a: VecDeque<DMatrix<Complex64>>,
     focks_b: VecDeque<DMatrix<Complex64>>,
@@ -198,7 +198,7 @@ struct CoupledUhfDiis {
 }
 
 impl CoupledUhfDiis {
-    fn new(max_vecs: usize) -> Self {
+    pub(crate) fn new(max_vecs: usize) -> Self {
         Self {
             max_vecs,
             focks_a: VecDeque::with_capacity(max_vecs + 1),
@@ -208,7 +208,7 @@ impl CoupledUhfDiis {
         }
     }
 
-    fn push_and_extrapolate(
+    pub(crate) fn push_and_extrapolate(
         &mut self,
         fa: &DMatrix<Complex64>,
         fb: &DMatrix<Complex64>,

@@ -7,6 +7,7 @@ pub mod boys;
 pub mod fci;
 pub mod integrals;
 pub mod landau;
+pub mod landau_full;
 pub mod monopole;
 pub mod reactions;
 pub mod scf;

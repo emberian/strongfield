@@ -53,10 +53,10 @@
 
 ### 2.3 Mean-Field and Exact Correlated Wavefunctions (`src/scf.rs`, `src/fci.rs`)
 - `ScfState`:
-  - `RHF`: `{ c_mo: DMatrix<Complex64>, eps: Vec<f64>, p_den: DMatrix<Complex64>, energy: f64 }`.
-  - `UHF`: Separate $(\mathbf{C}^\alpha, \mathbf{C}^\beta)$ in fixed $(N_\alpha, N_\beta)$ spin projection $M_s = \frac{1}{2}(N_\alpha - N_\beta)$.
-  - `GHF`: $2N_{\text{ao}} \times 2N_{\text{ao}}$ spinor Fock matrix $\mathbf{F}^{\text{2c}}$ including arbitrary spin-field coupling $\frac{g_s}{2}\mathbf{B}\cdot\boldsymbol{\sigma}$ for non-collinear spin phase transitions.
-  - `DiisAccelerator`: Ring buffer of $m \le 10$ complex error matrices $\mathbf{e}_k = \mathbf{F}_k \mathbf{P}_k \mathbf{S} - \mathbf{S} \mathbf{P}_k \mathbf{F}_k$ in orthonormalized AO basis $\mathbf{X}^\dagger \mathbf{e}_k \mathbf{X}$, solving $\operatorname{Re}(\langle \mathbf{e}_i, \mathbf{e}_j \rangle_{\text{F}}) c_j = 0$ with $\sum_j c_j = 1$.
+  - `RHF`: `{ c_mo: DMatrix<Complex64>, eps: Vec<f64>, density: DMatrix<Complex64>, energy_total: f64 }`.
+  - `UHF`: Separate $(\mathbf{C}^\alpha, \mathbf{C}^\beta)$ in fixed $(N_\alpha, N_\beta)$ spin projection $M_s = \frac{1}{2}(N_\alpha - N_\beta)$ with coupled $\alpha/\beta$ Pulay DIIS.
+  - `GHF`: $2N_{\text{ao}} \times 2N_{\text{ao}}$ spinor Fock matrix $\mathbf{F}^{\text{2c}}$ including arbitrary spin-field coupling $\frac{g_s}{4}\mathbf{B}\cdot\boldsymbol{\sigma}$ for non-collinear spin phase transitions.
+  - `DiisAccelerator`: Ring buffer of $m \le 10$ complex error matrices $\mathbf{e}_k = \mathbf{F}_k \mathbf{P}_k \mathbf{S} - \mathbf{S} \mathbf{P}_k \mathbf{F}_k$ in orthonormalized AO basis $\mathbf{X}^\dagger \mathbf{e}_k \mathbf{X}$, solving $\operatorname{Re}(\langle \mathbf{e}_i, \mathbf{e}_j \rangle_{\text{F}}) c_j = \lambda$ with $\sum_j c_j = 1$.
 - `ComplexFciSolver`:
   - Determinant basis $\mathcal{D} = \mathcal{S}_\alpha(N_{\text{mo}}, N_\alpha) \times \mathcal{S}_\beta(N_{\text{mo}}, N_\beta)$, each spin string represented as a `u128` bitmask ($N_{\text{mo}} \le 128$) with precomputed single-excitation lookup tables `Vec<Vec<(usize, usize, i8)>>` (`(target_str_idx, pq_idx, fermi_sign)`).
   - Complex Hermitian Davidson solver keeping $k_{\text{sub}} \le 32$ subspace vectors `Vec<Vec<Complex64>>`, preconditioner $(H_{II} - E)^{-1}$ using exact diagonal determinant energies $H_{II} = \sum_{i\in I_\alpha \cup I_\beta} h_{ii} + \frac{1}{2}\sum_{i,j} ((ii|jj) - \delta_{\sigma_i\sigma_j}(ij|ji)) \in \mathbb{R}$.
@@ -101,5 +101,5 @@
    - *Failure mode:* `un-aug-cc-pVTZ` at short bond lengths ($R \approx 0.5\text{ Å}$ in strong fields) develops overlap eigenvalues $< 10^{-7}$.
    - *Mitigation:* Canonical Löwdin orthogonalization $\mathbf{X} = \mathbf{U}_S \mathbf{s}^{-1/2}$ discarding eigenvectors with $s_k < \tau_{\text{lindep}} = 10^{-8}$, logged explicitly in every calculation record.
 6. **Born–Oppenheimer Lorentz-force unscreening in naive dynamics / TST:**
-   - *Failure mode:* Bare nuclei in a magnetic field feel $-Z_K \dot{\mathbf{R}}_K \times \mathbf{B}$; without the electronic Berry curvature $\boldsymbol{\Omega}_{KL}$, neutral molecules artificially cyclotron-spiral instead of translating freely.
-   - *Mitigation:* Static saddle heights $\Delta E^\ddagger(\theta, \phi; B)$ are invariant, while harmonic prefactors / normal modes near stationary points are solved using the generalized symplectic eigenvalue problem $(\mathbf{K} - \omega^2 \mathbf{M} + i\omega \mathbf{G})\mathbf{u} = \mathbf{0}$ where $\mathbf{G}_{KL} = Z_K \delta_{KL} \mathbf{B}\times - \boldsymbol{\Omega}_{KL}$, comparing exact Berry-screened vs fully screened neutral limits explicitly.
+   - *Failure mode:* Bare nuclei in a magnetic field feel $+Z_K \dot{\mathbf{R}}_K \times \mathbf{B}$; without the electronic Berry curvature $\boldsymbol{\Omega}_{KL}^{\text{int}}$, neutral molecules artificially cyclotron-spiral instead of translating freely.
+   - *Mitigation:* Static saddle heights $\Delta E^\ddagger(\theta, \phi; B)$ are invariant, while harmonic prefactors / normal modes near stationary points are solved using the generalized Quadratic Eigenvalue Problem $(\mathbf{H} - i\omega \boldsymbol{\Omega} - \omega^2 \mathbf{M})\hat{\boldsymbol{\eta}} = \mathbf{0}$ where $\boldsymbol{\Omega}_{KL} = Z_K \delta_{KL} [\mathbf{B}]_\times + \boldsymbol{\Omega}_{KL}^{\text{int}}$, yielding the gyroscopic no-recrossing transmission factor $\kappa_{\text{mag}}(\mathbf{B}) = \lambda^\ddagger(\boldsymbol{\Omega}) / \omega_b(\mathbf{0}) \le 1$.

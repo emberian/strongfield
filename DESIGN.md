@@ -68,14 +68,14 @@
 
 ## 3. Computational Costs and Scaling
 
-| Component | Time Complexity | Memory Footprint | Typical Wall Time (24 cores) |
+| Component | Time Complexity | Memory Footprint | Measured wall time |
 |---|---|---|---|
-| Isotropic London ERIs (`McMurchie-Davidson`) | $\mathcal{O}(N_{\text{prim}}^4 L^4)$ with $\frac{1}{4}$ symmetry + $(ab\|ba)$ screening | $16 N_{\text{ao}}^4$ bytes (dense) or $\mathcal{O}(N_{\text{sig}}^2)$ | $N_{\text{ao}}=92$ ($\text{H}_2$ un-aug-cc-pVTZ): $\sim 0.4\text{ s}$; $N_{\text{ao}}=138$ ($\text{H}_3$): $\sim 1.8\text{ s}$ |
-| Anisotropic London ERIs (32-pt GL Laplace) | $\mathcal{O}(32 \cdot N_{\text{prim}}^4 L^2)$ | $16 N_{\text{ao}}^4$ bytes | $N_{\text{ao}}=60$: $\sim 0.3\text{ s}$ |
-| Complex RHF / UHF / GHF SCF (30 iters) | $\mathcal{O}(N_{\text{iter}} N_{\text{ao}}^4)$ (or $N_{\text{sig}}^2$) + $\mathcal{O}(N_{\text{ao}}^3)$ diag | $\sim 20 N_{\text{ao}}^2 \times 16\text{ B}$ | $< 0.05\text{ s}$ ($N_{\text{ao}} \le 100$) |
-| 4-index AO $\to$ MO transformation | $\mathcal{O}(4 N_{\text{ao}} N_{\text{mo}}^4)$ (quarter-step) | $32 N_{\text{mo}}^4$ bytes | $N_{\text{mo}}=92$: $\sim 0.15\text{ s}$ |
-| Complex FCI Davidson ($\sigma$-build) | $\mathcal{O}(N_{\text{iter}} N_{\text{det}} N_{\text{mo}}^2 (N_\alpha + N_\beta))$ | $16 (k_{\text{sub}} + 2) N_{\text{det}}$ bytes | $\text{H}_3$ ($2\text{e}\alpha, 1\text{e}\beta$, $N_{\text{mo}}=69$, $N_{\text{det}}=161,\!985$): $\sim 0.8\text{ s}$/point; $\text{He}_2$ ($4\text{e}$, $N_{\text{mo}}=46$, $N_{\text{det}}=1.07\times 10^6$): $\sim 4\text{ s}$/point |
-| Landau 1D Adiabatic HF/DFT | $\mathcal{O}(N_{\text{iter}} N_k M^2 N_z \log N_z)$ | $< 50\text{ MB}$ | $< 0.2\text{ s}$ per chain geometry |
+| Isotropic London ERIs (`McMurchie-Davidson`) | $\mathcal{O}(N_{\text{prim}}^4 L^4)$ with $\frac{1}{4}$ symmetry + $(ab\|ba)$ screening | $16 N_{\text{ao}}^4$ bytes (dense) or $\mathcal{O}(N_{\text{sig}}^2)$ | $N_{\text{ao}}=50$ (H$_2$ un-aug-cc-pVTZ): 1.4 s on 24 cores; $N_{\text{ao}}=75$ (H$_3$): 7.9 s on 24 cores (`results/diag_he2_lr-2026-11-28.log`) |
+| Anisotropic London ERIs (32-pt GL Laplace) | $\mathcal{O}(32 \cdot N_{\text{prim}}^4 L^2)$ | $16 N_{\text{ao}}^4$ bytes | not measured |
+| Complex RHF / UHF / GHF SCF (30 iters) | $\mathcal{O}(N_{\text{iter}} N_{\text{ao}}^4)$ (or $N_{\text{sig}}^2$) + $\mathcal{O}(N_{\text{ao}}^3)$ diag | $\sim 20 N_{\text{ao}}^2 \times 16\text{ B}$ | not measured |
+| 4-index AO $\to$ MO transformation | $\mathcal{O}(4 N_{\text{ao}} N_{\text{mo}}^4)$ (quarter-step) | $32 N_{\text{mo}}^4$ bytes | $N_{\text{mo}}=33$: 0.2 s on 6 threads |
+| Complex FCI Davidson ($\sigma$-build) | $\mathcal{O}(N_{\text{iter}} N_{\text{det}} N_{\text{mo}}^2 (N_\alpha + N_\beta))$ | $16 (k_{\text{sub}} + 2) N_{\text{det}}$ bytes | H$_3$ doublet un-aug-cc-pVDZ ($N_{\text{det}}=17{,}424$, 2 roots): 14 iterations, 3.8 s on 6 threads; quintet He$_2$ un-aug-cc-pVTZ ($N_{\text{det}}=367{,}290$, 3 roots): 11 iterations, 39 $\sigma$-builds, 839 s on 8 threads of a loaded machine (`results/he2_quintet_r3620-2026-11-28.log`) |
+| Landau 1D Adiabatic HF/DFT | $\mathcal{O}(N_{\text{iter}} N_k M^2 N_z \log N_z)$ | $< 50\text{ MB}$ | not measured |
 
 ---
 

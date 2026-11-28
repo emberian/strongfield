@@ -43,32 +43,36 @@ unstable mode as a real pair +/- lambda(Omega) with
 
     0 < lambda(Omega) <= omega_b = sqrt(-lambda_min(H~)).
 
-## 4. Symplectic no-recrossing surface and kappa_mag
+## 4. Transmission coefficient kappa_mag
 
-The canonical unstable mode defines a phase-space dividing surface
-sigma = pi_s + lambda x_s crossed by exactly one direction of the skew-product flow;
-trajectories crossing it never recross locally. By Pollak-Grote-Hynes normal-form
-equivalence for non-separable time-reversal-odd couplings,
+For linear dynamics that preserve the Boltzmann distribution (which the gyroscopic
+term does), the Kramers-Langer result is that the rate equals the unstable growth
+rate lambda times an equilibrium factor, so against the plane rate of section 2
 
-    kappa_mag(B) = k_nr^cl / k_plane = lambda(Omega) / omega_b <= 1,
+    kappa_mag(B) = k^cl / k_plane = lambda(Omega) / omega_b.
 
-so k_nr^cl = kappa_mag * k_plane. The quantum rate uses the QEP-mode partition
-functions q_j = [2 sinh(beta omega_j / 2)]^{-1} (the screened omega_j already include
-Omega -- no double counting) with the Bell/parabolic tunneling factor
-x/sin(x), x = beta lambda / 2, or Wigner 1 + (beta lambda)^2/24 below the crossover
-T_c = hbar lambda / (2 pi k_B).
+This note does not derive that; section 5 measures it. lambda <= omega_b held in every
+case computed and is not proved here. The quantum rate uses the QEP-mode partition
+functions q_j = [2 sinh(beta omega_j / 2)]^{-1} with the Bell/parabolic tunneling
+factor x/sin(x), x = beta lambda / 2, or Wigner 1 + (beta lambda)^2/24 below the
+crossover T_c = hbar lambda / (2 pi k_B).
 
 ## 5. Trajectory verification (what flux_transmission_mc does)
 
-The formula is tested, not asserted: thermal dividing-plane initial conditions
-(bound-mode Gaussians sigma_y = sqrt(kT/omega_i^2), velocities N(0,kT), flux-weighted
-v_s ~ v exp(-v^2/2kT), v_s > 0) are propagated with a symplectic Boris-type
-velocity-Verlet map
+Thermal dividing-plane initial conditions (bound-mode Gaussians
+sigma_y = sqrt(kT/omega_i^2), velocities N(0,kT), |v_s| from the flux-weighted
+distribution v exp(-v^2/2kT)) are propagated with a Boris-type velocity-Verlet map
 
     v -> v + (dt/2) F(y);  v -> C(Omega~, dt) v;  y -> y + dt v;  v -> v + (dt/2) F(y),
-    C = (I + (dt/2) Omega~) (I - (dt/2) Omega~)^{-1},
+    C = (I - (dt/2) Omega~)^{-1} (I + (dt/2) Omega~),
 
-until |s| > s_commit.
+until |s| > s_commit. A magnetic force breaks time-reversal symmetry, so the
+transmission coefficient is the reactive-flux one,
+
+    kappa = P(product | v_s > 0) - P(product | v_s < 0),
+
+with each sample run for both signs of v_s. The first version of this code counted
+only the forward ensemble; its quadratic-saddle test failed when it was first run.
 
 - (a) Exact quadratic saddle V = -0.5 w_b^2 s^2 + 0.5 w_t^2 t^2, uniform Omega:
   kappa_traj -> lambda/omega_b exactly; verified in
@@ -78,5 +82,6 @@ until |s| > s_commit.
   H3 saddle curvature: the measured deviation |kappa_traj^anh - lambda/omega_b|
   quantifies the anharmonic correction (test_traj_eckart_anharmonic).
 
-Production runs (N >= 50,000 trajectories) are driven from
-`src/bin/h3_barrier_study.rs` and recorded in `results/h3_barriers_and_spin.json`.
+The H + H2 barrier driver is `src/bin/h3_barrier.rs`; it reports lambda and omega_b from
+the quadratic eigenvalue problem at each saddle. No trajectories have been run on the
+ab initio surface.

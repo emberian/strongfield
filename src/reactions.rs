@@ -14,12 +14,14 @@
 //! 2. **Symplectic no-recrossing phase-space dividing surface ($k_{\text{nr}}$)**: In canonical normal modes
 //!    of the Quadratic Eigenvalue Problem $(s^2\mathbf{M} - s\boldsymbol{\Omega} + \mathbf{H}^\ddagger)\mathbf{u} = \mathbf{0}$,
 //!    there is a unique positive real unstable growth rate $\lambda^\ddagger(\boldsymbol{\Omega}) \le \omega_b$ and
-//!    $n - 1$ real oscillatory saddle frequencies $\omega_j^\ddagger(\boldsymbol{\Omega})$. By Pollak–Grote–Hynes
-//!    equivalence:
-//!    $$\kappa_{\text{mag}}(\mathbf{B}) = \frac{k_{\text{nr}}^{\text{cl}}}{k_{\text{plane}}} = \frac{\lambda^\ddagger(\boldsymbol{\Omega})}{\omega_b} \le 1,$$
-//!    proving that unscreened/partially screened Lorentz–Berry forces gyroscopically deflect barrier-crossing
-//!    trajectories and reduce the locally recrossing-free transmission rate (without double-counting when
-//!    using the dynamical QEP product $\prod_j \omega_j^\ddagger(\boldsymbol{\Omega})$!).
+//!    $n - 1$ real oscillatory saddle frequencies $\omega_j^\ddagger(\boldsymbol{\Omega})$. For linear
+//!    dynamics that preserve the Boltzmann distribution, the Kramers-Langer argument gives the rate
+//!    as the unstable growth rate times an equilibrium factor, so the transmission coefficient
+//!    through the configuration-space plane is
+//!    $$\kappa_{\text{mag}}(\mathbf{B}) = \frac{k^{\text{cl}}}{k_{\text{plane}}} = \frac{\lambda^\ddagger(\boldsymbol{\Omega})}{\omega_b}.$$
+//!    This file does not derive that; `flux_transmission_mc` measures it with reactive-flux
+//!    trajectories and `test_traj_kappa_matches_qep_quadratic` checks the two agree on a quadratic
+//!    saddle. The inequality $\lambda^\ddagger \le \omega_b$ is observed in every case run, not proved here.
 //! 3. **Quantum harmonic + parabolic barrier tunneling ($k_{\text{quantum}}$)**: Uses quantum vibrational/librational
 //!    partition functions $q(\omega) = [2\sinh(\beta\hbar\omega/2)]^{-1}$ from the QEP eigenvalues together with the
 //!    Bell / Hill–Wheeler factor $(\beta\hbar\lambda^\ddagger/2)/\sin(\beta\hbar\lambda^\ddagger/2)$ (or Wigner

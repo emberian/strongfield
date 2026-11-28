@@ -4,4 +4,6 @@
 pub mod basis;
 pub mod basis_data;
 pub mod boys;
+pub mod fci;
 pub mod integrals;
+pub mod scf;

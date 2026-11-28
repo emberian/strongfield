@@ -1,29 +1,31 @@
-//! Relativistic Dirac bound-state spectrum for opposite magnetic monopoles
-//! ("monopolium" / "magatoms", checking `sources/47-claude-orions-arm.md`).
+//! Regulated radial Dirac spectrum for a test spin-$1/2$ charge in a strong $1/r$ magnetic-Coulomb
+//! potential (checking Epele et al., *EPJC* 56:87, 2008 and the single-particle claims in
+//! `sources/47-claude-orions-arm.md`).
 //!
-//! Under electromagnetic $U(1)$ duality, a spin-$1/2$ fermion of mass $m$ and magnetic charge $-g_D$
-//! in the static magnetic-Coulomb field of a heavy opposite charge $+Z_m g_D$ obeys the radial
-//! Dirac equation with dimensionless coupling
+//! ### Scope & Field-Theory Caveat (Why Single-Particle Dirac Is Not All of "Magmatter")
+//! Under naive Abelian $U(1)$ duality, a test Dirac fermion of mass $m$ carrying magnetic charge $-g_D$
+//! in the static potential of an infinitely heavy opposite charge $+Z_m g_D$ sees a Coulomb-form potential
+//! with dimensionless coupling
 //! $$\zeta = Z_m \alpha_g, \qquad \alpha_g = \frac{g_D^2}{\hbar c} = \frac{1}{4 \alpha_e} \approx 34.25899.$$
-//!
-//! ### Exact Mathematical Verdict on the Point-Source Spectrum
-//! For a point source $V(r) = -\zeta / r$, the radial Dirac indicial equation near $r \to 0$ gives
-//! $(G, F) \sim r^\gamma$ with
-//! $$\gamma = \sqrt{\kappa^2 - \zeta^2}, \qquad \kappa = \mp(j + \tfrac{1}{2}) \in \mathbb{Z} \setminus \{0\}.$$
-//! Because $\alpha_g \approx 34.259 > 1$, **every angular-momentum channel with $|\kappa| \le 34 Z_m$
-//! ($j \le 33.5$ for $Z_m = 1$) has purely imaginary $\gamma = i\sqrt{\zeta^2 - \kappa^2}$**:
-//! 1. Both fundamental radial solutions oscillate as $\cos(\sqrt{\zeta^2 - \kappa^2}\ln r + \delta)$
-//!    and are square-integrable near $r = 0$ (Weyl limit-circle case!).
-//! 2. Consequently, the point-source Dirac Hamiltonian is **not essentially self-adjoint**, is
-//!    **unbounded from below** without a short-distance core boundary condition ("fall to the center",
-//!    Case 1950; Pomeranchuk & Smorodinsky 1945), and does **not** possess a regulator-independent
-//!    ground state!
-//! 3. With a physical short-distance regulator of monopole core radius $R_c$ (either Schiff–Goebel
-//!    exponential cutoff $V(r) = -\frac{\zeta}{r}(1 - e^{-r/R_c})$, Epele et al. *EPJC* 56:87, 2008,
-//!    or uniform spherical shell/ball core), discrete bound states exist ONLY above a critical core
-//!    radius $R_c > R_{\text{crit}}(\zeta, \kappa)$: as $R_c$ shrinks below $R_{\text{crit}}$, successive
-//!    radial levels dive below $E = -m c^2$ into the negative-energy Dirac continuum ("supercritical
-//!    vacuum pair creation", screening the magnetic charge via spontaneous monopole–antimonopole pairs!).
+//! **What this module computes—and what it deliberately refuses to claim**:
+//! 1. **Within the single-particle Abelian Dirac model**: For a point source $V(r) = -\zeta / r$,
+//!    the $r \to 0$ indicial exponent is $\gamma = \sqrt{\kappa^2 - \zeta^2}$. Because $\alpha_g \approx 34.26 > 1$,
+//!    every channel $|\kappa| \le 34 Z_m$ ($j \le 33.5$ for $Z_m = 1$) lies in the Weyl limit-circle
+//!    ("fall to the center") regime (Case 1950; Pomeranchuk & Smorodinsky 1945): the point Hamiltonian is
+//!    not essentially self-adjoint and has no regulator-independent spectrum. Introducing a finite core
+//!    regulator $R_c$ produces discrete levels in $(-mc^2, +mc^2)$ **only** above a critical core radius
+//!    $R_{\text{crit}}(\zeta, \kappa)$ (`24.8156 hbar/(mc)` for a uniform sphere and `14.7620 hbar/(mc)`
+//!    for Schiff–Goebel–Epele exponential screening at $Z_m = 1, \kappa = -1$), below which the lowest
+//!    bound state dives below $E = -mc^2$.
+//! 2. **Beyond the single-particle regulated-Coulomb frame**: At $\alpha_g \approx 34.26$, treating two
+//!    monopoles via a single-particle Dirac equation with a hand-picked cutoff $R_c$ is itself a model
+//!    assumption, not fundamental physics. In actual non-Abelian gauge theories (such as the $SU(2)$
+//!    Yang–Mills–Higgs ’t Hooft–Polyakov soliton), the core scale $R_c \sim \hbar / (M_W c)$ is fixed by
+//!    the symmetry-breaking vector-boson mass, a static monopole–antimonopole pair sits at a classical
+//!    saddle point (the Taubes 1982 non-contractible-loop sphaleron; Kleihaus & Kunz 1999, `hep-th/9909037`)
+//!    rather than a static bound state, and like-sign BPS monopoles experience zero static net force with
+//!    slow dynamics governed by geodesics on the Atiyah–Hitchin manifold (Atiyah & Hitchin 1988). Any genuine
+//!    "magmatter chemistry" must come from multi-soliton / dyon moduli-space dynamics, not Bohr/Dirac scaling.
 
 use serde::{Deserialize, Serialize};
 
@@ -245,20 +247,82 @@ mod tests {
         assert!(is_point_channel_supercritical(1, -34).0);
         assert!(!is_point_channel_supercritical(1, -35).0);
 
-        //    - With Schiff-Goebel-Epele core R_c = 2 * r_classical = 2 * alpha_g = 68.5 Compton wavelengths,
-        //      lowest kappa = -1 states stay above -mc^2; as R_c shrinks from 40 -> 10 Compton wavelengths,
-        //      states dive supercritically into the negative-energy Dirac continuum (E < -mc^2)!
+        //    - Explicit test of supercritical diving across the exact critical core radius:
+        //      For Z_m = 1, kappa = -1:
+        //        * Exponential regulator exact R_crit = 14.761952 Compton wavelengths:
+        //          at R_c = 15.2 (> R_crit), nodeless 1s_{1/2} is just above -mc^2 (eps in (-1.0, -0.85));
+        //          at R_c = 14.3 (< R_crit), the nodeless 1s_{1/2} state has dived below -mc^2!
+        let st_above_exp = solve_regulated_monopole_dirac_spectrum(
+            ALPHA_MAG_DIRAC,
+            -1,
+            CoreRegulator::Exponential {
+                r_core_compton: 15.3,
+            },
+            80.0,
+            220,
+        );
+        let has_nodeless_above = st_above_exp.iter().any(|s| s.radial_nodes == 0 && s.energy_over_mc2 > -0.99 && s.energy_over_mc2 < -0.75);
+        assert!(
+            has_nodeless_above,
+            "Expected nodeless 1s state just above -mc^2 at R_c=15.3 > 14.762, got {:?}",
+            st_above_exp.first()
+        );
+
+        let st_below_exp = solve_regulated_monopole_dirac_spectrum(
+            ALPHA_MAG_DIRAC,
+            -1,
+            CoreRegulator::Exponential {
+                r_core_compton: 14.1,
+            },
+            80.0,
+            220,
+        );
+        // Once 1s dives into eps < -1, the lowest remaining state in (-1, 1) has >= 1 radial node (2s)!
+        assert!(
+            st_below_exp.iter().all(|s| s.radial_nodes >= 1),
+            "Expected nodeless 1s state to have dived below -mc^2 at R_c=14.1 < 14.762, got {:?}",
+            st_below_exp.first()
+        );
+
+        //        * UniformSphere regulator exact R_crit = 24.815595 Compton wavelengths:
+        let st_above_sph = solve_regulated_monopole_dirac_spectrum(
+            ALPHA_MAG_DIRAC,
+            -1,
+            CoreRegulator::UniformSphere {
+                r_core_compton: 25.5,
+            },
+            90.0,
+            220,
+        );
+        assert!(st_above_sph.iter().any(|s| s.radial_nodes == 0 && s.energy_over_mc2 > -0.99 && s.energy_over_mc2 < -0.75));
+        let st_below_sph = solve_regulated_monopole_dirac_spectrum(
+            ALPHA_MAG_DIRAC,
+            -1,
+            CoreRegulator::UniformSphere {
+                r_core_compton: 24.0,
+            },
+            90.0,
+            220,
+        );
+        assert!(st_below_sph.iter().all(|s| s.radial_nodes >= 1));
+
+        //    - Check what core radius R_c is required in Epele's exponential model to obtain a 20% binding
+        //      fraction (E/mc^2 = 0.80, corresponding to 300 GeV binding of a 1.5 TeV test fermion):
+        //      requires huge core screening R_c ~ 162 Compton wavelengths (~4.7 * alpha_g)!
         let st_wide = solve_regulated_monopole_dirac_spectrum(
             ALPHA_MAG_DIRAC,
             -1,
             CoreRegulator::Exponential {
-                r_core_compton: 68.5,
+                r_core_compton: 162.0,
             },
-            120.0,
-            240,
+            400.0,
+            220,
         );
         assert!(!st_wide.is_empty());
-        // Check Orion's Arm 1.5 TeV magtron + 300 GeV binding (E/mc^2 = 0.80): requires large core screening!
-        assert!(st_wide[0].energy_over_mc2 > -1.0 && st_wide[0].energy_over_mc2 < 1.0);
+        assert!(
+            (st_wide[0].energy_over_mc2 - 0.80).abs() < 0.04,
+            "At R_c=162 Compton, expected E/mc^2 ~ 0.80 (20% binding), got {:.4}",
+            st_wide[0].energy_over_mc2
+        );
     }
 }

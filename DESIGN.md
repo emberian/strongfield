@@ -22,44 +22,40 @@
 ## 2. Concrete Data Structures
 
 ### 2.1 Geometry, Field, and London Basis (`src/basis.rs`)
-- `MagneticField`: `{ b_vec: [f64; 3], gauge_origin: [f64; 3], g_spin: f64 }`. Stores $\mathbf{B}$ in $B_0$ units, explicit gauge origin $\mathbf{O}$ (retained explicitly in kinetic integrals so gauge-origin invariance is an active algebraic check rather than dead code), and $g_s$ (default `2.0`).
+- `MagneticField`: `{ b_vec: [f64; 3], gauge_origin: [f64; 3], g_spin: f64, london: bool }`. Stores $\mathbf{B}$ in $B_0$ units, explicit gauge origin $\mathbf{O}$ (retained explicitly in kinetic integrals so gauge-origin invariance is an active algebraic check rather than dead code), $g_s$ (default `2.0`, overridden by $g_{\text{eff}}^* = g^*(m^*/m_e)$ in effective-mass semiconductor analogues), and `london` phase toggle.
 - `Nucleus`: `{ atomic_number: u32, charge: f64, position: [f64; 3], mass_au: f64 }`.
 - `PrimitiveLondonGto`:
   ```rust
   pub struct PrimitiveLondonGto {
       pub center: [f64; 3],       // A
-      pub alpha_perp: f64,        // Gaussian exponent perpendicular to B (isotropic: alpha_perp == alpha_para)
-      pub alpha_para: f64,        // Gaussian exponent parallel to B
+      pub exponents: [f64; 3],    // (alpha_x, alpha_y, alpha_z); isotropic when all three match
       pub angular: [u8; 3],       // Cartesian powers (l, m, n)
       pub k_vec: [f64; 3],        // k_a = 0.5 * B x (A - O); zeroed only in CommonOrigin diagnostic mode
       pub norm: f64,              // Exact L2 normalization factor
   }
   ```
-- `ContractedShell` and `BasisSet`:
-  - `ContractedAo { center_idx: usize, angular: [u8; 3], primitives: Vec<(f64, PrimitiveLondonGto)> }`.
-  - Built-in embedded basis tables (STO-3G, 6-31G, cc-pVDZ, aug-cc-pVDZ, cc-pVTZ, aug-cc-pVTZ in both contracted and `un-` uncontracted forms for H, He, Li, B, C, N, O, F) plus even-tempered / Schmelcher–Cederbaum field-adapted anisotropic generators.
+- `ContractedAo` and `BasisSet`:
+  - `ContractedAo { atom_idx: usize, label: String, primitives: Vec<(f64, PrimitiveLondonGto)> }` (covering both single radial shells and spherical-harmonic linear combinations `5d`/`7f`).
+  - Built-in embedded basis tables (STO-3G, 6-31G, cc-pVDZ, aug-cc-pVDZ, cc-pVTZ, aug-cc-pVTZ in both contracted and `un-` uncontracted forms for H, He, Li, B, C, N, O, F) plus $z$-aligned anisotropic London generators.
 
 ### 2.2 Complex Boys Function and Integral Tensors (`src/boys.rs`, `src/integrals.rs`)
-- `boys_complex_vec(n_max: usize, z: Complex64, out: &mut [Complex64])`:
-  - Evaluates $F_n(z) = \int_0^1 t^{2n} e^{-z t^2}\,dt$ for $0 \le n \le n_{\max}$, $z \in \mathbb{C}$.
+- `boys_complex_vec(n_max: usize, z: Complex64)` and `boys_scaled_into(n_max: usize, z: Complex64, out: &mut [Complex64])`:
+  - Evaluates $F_n(z) = \int_0^1 t^{2n} e^{-z t^2}\,dt$ (returning scaled $e^z F_n(z)$ for $\operatorname{Re}(z) < 0$ so outer Gaussian factors cancel $e^{+z}$ without overflow).
   - Regime split:
-    1. $|z| \le 16.0$: Convergent Taylor series evaluated at $n_{\text{top}} = n_{\max}$ to $< 10^{-16}$ tolerance, followed by **downward recursion** $F_{n-1}(z) = \frac{2z F_n(z) + e^{-z}}{2n - 1}$, which is unconditionally stable throughout $\mathbb{C}$ (including $\operatorname{Re}(z) < 0$ where upward recursion loses all significant digits).
-    2. $|z| > 16.0, \operatorname{Re}(z) \ge 0$: Asymptotic erf representation $F_0(z) = \frac{\sqrt{\pi}}{2\sqrt{z}} - \frac{e^{-z}}{2z} w_{\text{cf}}(\sqrt{z})$ using Lentz continued fraction for $\operatorname{erfc}(\sqrt{z})$ in the right half-plane $\operatorname{Re}(\sqrt{z}) > 0$, combined with upward recursion (stable for $|z| > 16 > n_{\max}$ when $\operatorname{Re}(z) \ge 0$) or Miller downward seed when $n_{\max} > |z|$.
-    3. $|z| > 16.0, \operatorname{Re}(z) < 0$: Exact Kummer / asymptotic $\operatorname{erfi}$ decomposition $F_n(-w)$ ($w = -z$, $\operatorname{Re}(w) > 0$) via downward recursion from $n_{\text{top}} = n_{\max} + \lceil |z| \rceil + 25$ or 32-point Gauss–Legendre quadrature on $[0, 1]$ (for $|z| \le 80$, 32-point GL on $[0,1]$ split at $1/2$ achieves $10^{-15}$ in $< 150\text{ ns}$ with zero branch-cut discontinuities!).
-- `EriStore`:
-  - Dense Hermitian-packed or 4-index flat `Vec<Complex64>` of size $N_{\text{ao}}^4$ for $N_{\text{ao}} \le 140$ ($140^4 \times 16\text{ B} = 6.1\text{ GB}$), plus **direct / Cholesky-screened** mode using the exact complex Cauchy–Schwarz upper bound:
-    $$|(ab|cd)| \le Q_{ab} Q_{cd}, \qquad Q_{ab} := \sqrt{\operatorname{Re}(ab|ba)} \ge 0$$
-    Note the swapped bra-ket index in $(ab|ba) = \iint |\omega_a^*(1)\omega_b(1)| \dots$: because $\rho_{ab}(\mathbf{r}) = \omega_a^*(\mathbf{r})\omega_b(\mathbf{r})$ has conjugate $\rho_{ba}(\mathbf{r})$, the positive-definite Coulomb norm is $(ab|ba)$, *not* $(ab|ab)$ (which is complex and smaller in magnitude, so using $|(ab|ab)|$ as a screening bound silently drops non-negligible integrals at finite $B$).
+    1. $|z| \le 2.5$: Convergent power series integrated termwise at $n_{\text{top}} = n_{\max}$, followed by downward recurrence $(2n-1)F_{n-1} = 2z F_n + e^{-z}$ (or scaled $(2n-1)\widetilde{F}_{n-1} = 2z \widetilde{F}_n + 1$).
+    2. $\operatorname{Re}(z) \ge 0$, $|z| \ge 30$ and $|z| > 2 n_{\max} + 10$: Asymptotic $\operatorname{erfc}(\sqrt{z})$ Lentz continued fraction in the right half-plane $\operatorname{Re}(\sqrt{z}) > 0$ followed by upward recurrence.
+    3. $\operatorname{Re}(z) < 0$, $|z| \ge 36$, $|z| > 2 n_{\max} + 10$, and away from negative-real Hermite denominator poles: scaled continued fraction + upward recurrence; on and near the negative real Stokes seam and intermediate moduli: composite 16-point Gauss–Legendre panel quadrature over $[t_0, 1]$ with zero rational-approximation poles.
+- `MolecularIntegrals`:
+  - Stores `overlap`, `kinetic_mag`, `nuclear`, `h_core`, and 4-index complex `eri` screened by the exact positive-definite Cauchy–Schwarz bound:
+    $$|(ab|cd)| \le Q_{ab} Q_{cd}, \qquad Q_{ab} := \sqrt{\operatorname{Re}(ab|ba)} \ge 0, \qquad Q_{ab} \max_{cd} Q_{cd} \ge \tau.$$
+    Note the swapped bra-ket index in $(ab|ba)$: because $\rho_{ab}(\mathbf{r}) = \omega_a^*(\mathbf{r})\omega_b(\mathbf{r})$ has conjugate $\rho_{ba}(\mathbf{r})$, the Hilbert-space Coulomb norm is $\sqrt{(ab|ba)}$, *not* $|(ab|ab)|^{1/2}$.
 
 ### 2.3 Mean-Field and Exact Correlated Wavefunctions (`src/scf.rs`, `src/fci.rs`)
-- `ScfState`:
-  - `RHF`: `{ c_mo: DMatrix<Complex64>, eps: Vec<f64>, density: DMatrix<Complex64>, energy_total: f64 }`.
-  - `UHF`: Separate $(\mathbf{C}^\alpha, \mathbf{C}^\beta)$ in fixed $(N_\alpha, N_\beta)$ spin projection $M_s = \frac{1}{2}(N_\alpha - N_\beta)$ with coupled $\alpha/\beta$ Pulay DIIS.
-  - `GHF`: $2N_{\text{ao}} \times 2N_{\text{ao}}$ spinor Fock matrix $\mathbf{F}^{\text{2c}}$ including arbitrary spin-field coupling $\frac{g_s}{4}\mathbf{B}\cdot\boldsymbol{\sigma}$ for non-collinear spin phase transitions.
-  - `DiisAccelerator`: Ring buffer of $m \le 10$ complex error matrices $\mathbf{e}_k = \mathbf{F}_k \mathbf{P}_k \mathbf{S} - \mathbf{S} \mathbf{P}_k \mathbf{F}_k$ in orthonormalized AO basis $\mathbf{X}^\dagger \mathbf{e}_k \mathbf{X}$, solving $\operatorname{Re}(\langle \mathbf{e}_i, \mathbf{e}_j \rangle_{\text{F}}) c_j = \lambda$ with $\sum_j c_j = 1$.
-- `ComplexFciSolver`:
-  - Determinant basis $\mathcal{D} = \mathcal{S}_\alpha(N_{\text{mo}}, N_\alpha) \times \mathcal{S}_\beta(N_{\text{mo}}, N_\beta)$, each spin string represented as a `u128` bitmask ($N_{\text{mo}} \le 128$) with precomputed single-excitation lookup tables `Vec<Vec<(usize, usize, i8)>>` (`(target_str_idx, pq_idx, fermi_sign)`).
-  - Complex Hermitian Davidson solver keeping $k_{\text{sub}} \le 32$ subspace vectors `Vec<Vec<Complex64>>`, preconditioner $(H_{II} - E)^{-1}$ using exact diagonal determinant energies $H_{II} = \sum_{i\in I_\alpha \cup I_\beta} h_{ii} + \frac{1}{2}\sum_{i,j} ((ii|jj) - \delta_{\sigma_i\sigma_j}(ij|ji)) \in \mathbb{R}$.
+- `ScfResult` (`run_rhf`, `run_uhf`, `run_ghf`):
+  - `RHF` / `UHF`: Complex spatial orbitals in fixed $(N_\alpha, N_\beta)$ spin projection $M_s = \frac{1}{2}(N_\alpha - N_\beta)$ with Pulay DIIS.
+  - `GHF`: $2N_{\text{ao}} \times 2N_{\text{ao}}$ spinor Fock matrix $\mathbf{F}^{\text{2c}}$ including arbitrary spin-field coupling $\frac{g_s}{4}\mathbf{B}\cdot\boldsymbol{\sigma}$, evaluating final energy and spin expectations on the same converged projector.
+- `run_fci`:
+  - Determinant basis $\mathcal{D} = \mathcal{S}_\alpha(N_{\text{mo}}, N_\alpha) \times \mathcal{S}_\beta(N_{\text{mo}}, N_\beta)$ (`u128` bitmasks, $N_{\text{mo}} \le 120$), rotating canonical $\mathbf{X}$ unitarily into spin-averaged SCF orbitals when `c_mo_opt = None` ($N \ge 2$), with combinadic Slater–Condon fast path for fully spin-polarized sectors and energy-denominator-weighted multi-sector Davidson diagonalization.
 
 ### 2.4 Landau-Regime Heteronuclear Chain Solver (`src/landau.rs`)
 - `LandauChainSystem`:

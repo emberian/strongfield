@@ -1,13 +1,15 @@
 //! Primary-literature regression tests for `strongfield`:
-//! - Lopez-Rodriguez et al. (arXiv:2609.15327, 2026) Tables I & II: 9-decimal FCI energies for
-//!   H2 and HeH+ (captioned `unc-cc-pVTZ` in the paper, proved here to be `un-aug-cc-pvtz` Spherical).
+//! - Lopez-Rodriguez et al. (arXiv:2609.15327, 2026) Tables I & II and `PEC_CI_H2_000.txt`:
+//!   9-decimal FCI energies reproduced in `un-aug-cc-pvtz` Spherical, `R = 10 bohr` half-energy
+//!   atomic-limit check, negative control in `un-cc-pvtz`, and off-axis 3D London-phase invariance.
 //! - Zalialiutdinov et al. (arXiv:2503.17367, 2025) Table II: contracted `cc-pvtz` FCI energies
 //!   for H2 and HeH+ up to B = 1.0 B0.
 //! - Furness et al. (*JCTC* 11:4169, 2015) Table III & Lange et al. (*Science* 337:327, 2012):
 //!   perpendicular paramagnetic bonding of triplet H2 (3Sigma_u+, theta = 90 deg) in uncontracted
 //!   Cartesian `un-aug-cc-pvtz`, including kinetic vs electrostatic decomposition.
 //! - Austad et al. (*PCCP* 22:23502, 2020) Table IV: He atom (1^1S_0 and 2^3P_{-1}) and quintet
-//!   He2 (5A_g, theta = 90 deg) at B = 1.0 B0 in `un-aug-cc-pvtz` (Cartesian 6d, matching LONDON).
+//!   He2 (5A_g, theta = 90 deg) at B = 1.0 B0 in `un-aug-cc-pvtz` (Cartesian 6d, matching LONDON),
+//!   including off-axis rotation and gauge-origin shift invariance.
 //! - Tellgren et al. (arXiv:2212.10246 / *JCP* 2023): Berry-curvature cyclotron sum-rule screening
 //!   and hindered-rotor libration splitting of H2 at B = 1.0 B0.
 
@@ -19,13 +21,15 @@ use strongfield::scf::{run_uhf, ScfOptions};
 const ANGSTROM_TO_BOHR: f64 = 100.0 / BOHR_TO_PM;
 
 #[test]
-fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
-    // Primary-source basis forensic check:
-    // Lopez-Rodriguez et al. (2026, arXiv:2609.15327) write `unc-cc-pVTZ` in text and Tables I & II,
-    // while quoting E(H, B=0) = -0.499826 Eh (p. 5) and E(H2, R=1.0, B=0) = -1.122127501 Eh.
-    // Standard Dunning `un-cc-pvtz` has exact variational limit E(H) = -0.499809811 Eh and
-    // E(H2, R=1.0, B=0) = -1.122013536 Eh; adding the diffuse shell (`un-aug-cc-pvtz` Spherical)
-    // yields -1.122127501 Eh to all 9 published decimals! Verify both the negative control and all 9 rows:
+fn london_fci_reproduces_arxiv_2609_15327_tables_in_un_aug_cc_pvtz_spherical() {
+    // Primary-source basis forensic check (audited in `reviews/claude-fable-lopez-rodriguez-basis-audit.md`):
+    // 1. Negative control: unaugmented Dunning `un-cc-pvtz` Spherical gives E(H2, R=1.0, B=0) = -1.122013536 Eh
+    //    (1.14e-4 Eh above Table I's -1.122127501 Eh) and 0.5*E(H2, R=10.0, B=0) = -0.499811509 Eh.
+    // 2. Positive match: `un-aug-cc-pvtz` Spherical reproduces all 9 rows of Tables I & II to <= 4.5e-10 Eh
+    //    (the 9-decimal rounding floor) and matches `PEC_CI_H2_000.txt` at R=10.0 bohr (-0.9996509956 Eh,
+    //    half-energy -0.4998255 Eh, explaining p. 5's rounded -0.499826 Eh vs isolated H -0.499821317 Eh).
+    // 3. Off-axis London-phase test: because parallel z-axis geometries with G=0 have k_A = 0.5 * B x (R_A - G) = 0,
+    //    we also rotate both B and HeH+ along (1, -1, 1)/sqrt(3) with translated center and nonzero gauge origin G!
     {
         let h2_r1 = vec![
             Nucleus::new(1, [0.0, 0.0, -0.5]),
@@ -36,9 +40,22 @@ fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
         let i_plain = compute_molecular_integrals(&b_plain, &h2_r1, &f0, 1e-15);
         let fci_plain = run_fci(&i_plain, 1, 1, &f0, 1, 1e-13, None).unwrap();
         assert!(
-            (fci_plain.energies_total[0] - (-1.122_013_536)).abs() < 5e-9,
+            (fci_plain.energies_total[0] - (-1.122_013_536)).abs() < 2e-9,
             "Expected exact Dunning un-cc-pvtz H2(R=1,B=0) = -1.122013536, got {:.9}",
             fci_plain.energies_total[0]
+        );
+
+        let h2_r10 = vec![
+            Nucleus::new(1, [0.0, 0.0, -5.0]),
+            Nucleus::new(1, [0.0, 0.0, 5.0]),
+        ];
+        let b_r10 = BasisSet::build(&h2_r10, "un-aug-cc-pvtz", &f0, AngularBasis::Spherical).unwrap();
+        let i_r10 = compute_molecular_integrals(&b_r10, &h2_r10, &f0, 1e-15);
+        let fci_r10 = run_fci(&i_r10, 1, 1, &f0, 1, 1e-13, None).unwrap();
+        assert!(
+            (fci_r10.energies_total[0] - (-0.999_650_995_6)).abs() < 1e-9,
+            "H2(R=10,B=0) un-aug-cc-pVTZ got {:.10} vs PEC_CI_H2_000.txt -0.9996509956",
+            fci_r10.energies_total[0]
         );
     }
 
@@ -61,9 +78,10 @@ fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
         let fci = run_fci(&ints, 1, 1, &field, 1, 1e-13, None).unwrap();
         let diff = (fci.energies_total[0] - e_ref).abs();
         assert!(
-            diff < 5e-8,
-            "H2 un-aug-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
+            fci.converged && diff < 1e-9,
+            "H2 un-aug-cc-pVTZ B={bz}, R={r}: got {:.9} (conv={}) vs ref {:.9} (diff={diff:e})",
             fci.energies_total[0],
+            fci.converged,
             e_ref
         );
     }
@@ -85,10 +103,34 @@ fn test_lopez_rodriguez_2026_h2_and_hehp_9_decimals() {
         let fci = run_fci(&ints, 1, 1, &field, 1, 1e-13, None).unwrap();
         let diff = (fci.energies_total[0] - e_ref).abs();
         assert!(
-            diff < 5e-8,
-            "HeH+ un-aug-cc-pVTZ B={bz}, R={r}: got {:.9} vs ref {:.9} (diff={diff:e})",
+            fci.converged && diff < 1e-9,
+            "HeH+ un-aug-cc-pVTZ B={bz}, R={r}: got {:.9} (conv={}) vs ref {:.9} (diff={diff:e})",
             fci.energies_total[0],
+            fci.converged,
             e_ref
+        );
+    }
+
+    // Off-axis 3D tilted + translated + shifted-gauge-origin London-phase check on HeH+ (B=0.20, R=1.5):
+    {
+        let inv_s3 = 1.0 / 3.0_f64.sqrt();
+        let u = [inv_s3, -inv_s3, inv_s3];
+        let c0 = [1.3, -0.9, 2.1];
+        let r = 1.5;
+        let hehp_tilted = vec![
+            Nucleus::new(2, c0),
+            Nucleus::new(1, [c0[0] + r * u[0], c0[1] + r * u[1], c0[2] + r * u[2]]),
+        ];
+        let f_tilt = MagneticField::new([0.20 * u[0], 0.20 * u[1], 0.20 * u[2]])
+            .with_gauge_origin([-2.4, 3.1, -0.7]);
+        let b_tilt =
+            BasisSet::build(&hehp_tilted, "un-aug-cc-pvtz", &f_tilt, AngularBasis::Spherical).unwrap();
+        let i_tilt = compute_molecular_integrals(&b_tilt, &hehp_tilted, &f_tilt, 1e-15);
+        let fci_tilt = run_fci(&i_tilt, 1, 1, &f_tilt, 1, 1e-13, None).unwrap();
+        assert!(
+            fci_tilt.converged && (fci_tilt.energies_total[0] - (-2.969_236_677)).abs() < 1e-9,
+            "Tilted+gauge-shifted HeH+ B=0.20 got {:.10} vs -2.969236677",
+            fci_tilt.energies_total[0]
         );
     }
 }
@@ -240,6 +282,27 @@ fn test_austad_2020_helium_atom_and_quintet_he2_at_b1() {
         fci_he2.energies_total[0],
         fci_he2.converged,
         fci_he2.n_mo
+    );
+
+    // Verify 4-electron London-phase & gauge-origin invariance on quintet He2 by rotating
+    // 37 deg in the xy plane, translating off the origin, and shifting gauge origin G != 0:
+    let phi = 37.0_f64.to_radians();
+    let he2_rot = vec![
+        Nucleus::new(2, [1.2 - 0.5 * r_eq * phi.cos(), -0.7 - 0.5 * r_eq * phi.sin(), 0.4]),
+        Nucleus::new(2, [1.2 + 0.5 * r_eq * phi.cos(), -0.7 + 0.5 * r_eq * phi.sin(), 0.4]),
+    ];
+    let field_rot = MagneticField::along_z(1.0).with_gauge_origin([2.3, -1.7, 0.8]);
+    let b_he2_rot =
+        BasisSet::build(&he2_rot, "un-aug-cc-pvtz", &field_rot, AngularBasis::Cartesian).unwrap();
+    let i_he2_rot = compute_molecular_integrals(&b_he2_rot, &he2_rot, &field_rot, 1e-14);
+    let uhf_he2_rot = run_uhf(&i_he2_rot, 0, 4, &field_rot, &uhf_opts).unwrap();
+    let fci_he2_rot = run_fci(&i_he2_rot, 0, 4, &field_rot, 1, 1e-13, Some(&uhf_he2_rot.c_beta)).unwrap();
+    assert!(
+        fci_he2_rot.converged
+            && (fci_he2_rot.energies_total[0] - fci_he2.energies_total[0]).abs() < 5e-7,
+        "Rotated+gauge-shifted quintet He2 moved: {:.8} vs {:.8}",
+        fci_he2_rot.energies_total[0],
+        fci_he2.energies_total[0]
     );
 }
 

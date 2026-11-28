@@ -1,0 +1,20 @@
+# Output of the discriminating run (persvati, release build, 2026-11-28 ~04:35 local).
+# Driver: tests/discriminate_he2_lr.rs, later superseded by src/bin/diag_he2_lr.rs. Build lines removed.
+running 1 test
+=== 1. H ATOM & ALL 9 LOPEZ-RODRIGUEZ (2026) ROWS ===
+H atom (B=0) un-cc-pvtz     : -0.499809811 Eh (LR2026 text p.5: -0.499826)
+H atom (B=0) un-aug-cc-pvtz : -0.499821317 Eh (LR2026 text p.5: -0.499826)
+LR H2   B=0.00 R=1.0: got -1.122127501 ref -1.122127501 diff=+9.95e-11
+LR H2   B=0.00 R=2.0: got -1.136937088 ref -1.136937088 diff=+3.53e-10
+LR H2   B=0.10 R=1.0: got -1.118905146 ref -1.118905146 diff=+1.66e-10
+LR H2   B=0.10 R=2.0: got -1.132381895 ref -1.132381895 diff=+2.62e-11
+LR H2   B=0.20 R=1.0: got -1.109396894 ref -1.109396894 diff=-2.09e-11
+LR H2   B=0.20 R=2.0: got -1.119091461 ref -1.119091461 diff=-3.94e-10
+H2 6-point total wall time: 4.304s
+LR HeH+ B=0.00 R=1.5: got -2.975730074 ref -2.975730074 diff=+4.02e-10
+LR HeH+ B=0.10 R=1.5: got -2.974101656 ref -2.974101656 diff=+4.43e-10
+LR HeH+ B=0.20 R=1.5: got -2.969236677 ref -2.969236677 diff=-1.49e-10
+LR HeH+ B=0.20 TILTED+SHIFTED+GAUGE: got -2.969236677 ref -2.969236677 diff=-1.49e-10
+=== 2. QUINTET He2 (B=1.0 B0, R=3.620 a0) DISCRIMINATING SUITE ===
+test run_all_discriminating_checks has been running for over 60 seconds
+He2 [x-axis, G=0                 ]: n_ao=56 n_mo=56 UHF=-5.84147461 (conv=true) FCI(UHF)=-5.85489408 (conv=false, it=160) [t_int=0.33s, t_fci=67.07s] vs Austad -5.855142 (diff=+0.000248)

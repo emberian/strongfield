@@ -1,5 +1,3 @@
-# Partial output of src/bin/diag_he2_lr (persvati, release build, started ~06:00 local 2026-11-28).
-# Snapshot taken while the run was still going on the build box.
 === [A] CLINCHING R=10.0 BOHR H2 HALF-ENERGY CHECK (LR2026 p.5: -0.499826) ===
   un-cc-pvtz     : E(H2, R=10) = -0.999623019 Eh => 0.5*E = -0.499811509 Eh (rounded 6d: -0.499812)
   un-aug-cc-pvtz : E(H2, R=10) = -0.999650996 Eh => 0.5*E = -0.499825498 Eh (rounded 6d: -0.499825)
@@ -8,3 +6,8 @@
   H3 (un-aug-cc-pvtz Sph, n_ao=75): ints=7.945s, FCI(1,2)=126.244s (n_det=208125, conv=false, it=240), FCI(0,3)=39.763s (n_det=67525, conv=false, it=240)
 === [C] QUINTET He2 (B=1.0 B0, R=3.620 a0) ROTATION, GAUGE & MULTI-SEED ===
   He2 [x-axis, G=0                 ]: UHF=-5.84147461 FCI(UHF)=-5.85489408 (conv=false, it=240, n_det=367290) [t_int=0.75s, t_fci=191.94s] vs Austad -5.855142 (diff=+0.000248)
+    Seed [raw-X ]: -5.85489408 (conv=false, it=240)
+    Seed [core-H]: -5.85489408 (conv=false, it=240)
+  He2 [y-axis, G=0                 ]: UHF=-5.84147461 FCI(UHF)=-5.85489408 (conv=false, it=240, n_det=367290) [t_int=1.17s, t_fci=189.87s] vs Austad -5.855142 (diff=+0.000248)
+  He2 [phi=37deg + shifted + G     ]: UHF=-5.84147461 FCI(UHF)=-5.85489408 (conv=false, it=240, n_det=367290) [t_int=1.09s, t_fci=188.20s] vs Austad -5.855142 (diff=+0.000248)
+  He2 [B along x, bond along z, G!=0]: UHF=-5.84147461 FCI(UHF)=-5.85489408 (conv=false, it=240, n_det=367290) [t_int=1.03s, t_fci=195.09s] vs Austad -5.855142 (diff=+0.000248)

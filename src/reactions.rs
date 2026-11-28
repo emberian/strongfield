@@ -765,3 +765,388 @@ pub fn compute_atom_diatom_magnetic_tst(
         rate_classical_norecross_cm3_s,
     }
 }
+
+// ============================================================================
+// Full translation-free 6D Jacobi parametrization of a triatomic saddle
+// ============================================================================
+
+/// Map 6 translation-free Jacobi parameters `x = [r_a, th_a, ph_a, w, th_w, ph_w]`
+/// to Cartesian nuclei for a homonuclear triatomic (COM pinned at the origin):
+/// `d = R2 - R1 = r_a u(th_a, ph_a)`, `w = R3 - (R1 + R2)/2 = w u(th_w, ph_w)`,
+/// `R1 = -d/2 - w/3`, `R2 = d/2 - w/3`, `R3 = 2w/3`.
+/// All three rotational dof relative to B are retained (rotation is NOT a zero mode
+/// at B > 0), so this covers the full 6D internal+orientational saddle space.
+pub fn triatomic_jacobi_geometry(x: &[f64], atomic_number: u32) -> Vec<Nucleus> {
+    let u = |th: f64, ph: f64| [th.sin() * ph.cos(), th.sin() * ph.sin(), th.cos()];
+    let ua = u(x[1], x[2]);
+    let uw = u(x[4], x[5]);
+    let d = [ua[0] * x[0], ua[1] * x[0], ua[2] * x[0]];
+    let w = [uw[0] * x[3], uw[1] * x[3], uw[2] * x[3]];
+    let p1 = [
+        -0.5 * d[0] - w[0] / 3.0,
+        -0.5 * d[1] - w[1] / 3.0,
+        -0.5 * d[2] - w[2] / 3.0,
+    ];
+    let p2 = [
+        0.5 * d[0] - w[0] / 3.0,
+        0.5 * d[1] - w[1] / 3.0,
+        0.5 * d[2] - w[2] / 3.0,
+    ];
+    let p3 = [2.0 * w[0] / 3.0, 2.0 * w[1] / 3.0, 2.0 * w[2] / 3.0];
+    vec![
+        Nucleus::new(atomic_number, p1),
+        Nucleus::new(atomic_number, p2),
+        Nucleus::new(atomic_number, p3),
+    ]
+}
+
+/// Invert `triatomic_jacobi_geometry`: recover the 6 Jacobi parameters from nuclei.
+pub fn nuclei_to_jacobi(nuclei: &[Nucleus]) -> [f64; 6] {
+    let to_sph = |v: [f64; 3]| {
+        let r = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let th = if r > 1e-14 { (v[2] / r).acos() } else { 0.0 };
+        let ph = if v[0] * v[0] + v[1] * v[1] > 1e-20 {
+            v[1].atan2(v[0])
+        } else {
+            0.0
+        };
+        [r, th, ph]
+    };
+    let d = [
+        nuclei[1].position[0] - nuclei[0].position[0],
+        nuclei[1].position[1] - nuclei[0].position[1],
+        nuclei[1].position[2] - nuclei[0].position[2],
+    ];
+    let w = [
+        nuclei[2].position[0] - 0.5 * (nuclei[0].position[0] + nuclei[1].position[0]),
+        nuclei[2].position[1] - 0.5 * (nuclei[0].position[1] + nuclei[1].position[1]),
+        nuclei[2].position[2] - 0.5 * (nuclei[0].position[2] + nuclei[1].position[2]),
+    ];
+    let sa = to_sph(d);
+    let sw = to_sph(w);
+    [sa[0], sa[1], sa[2], sw[0], sw[1], sw[2]]
+}
+
+/// Build a collinear-or-bent Jacobi seed for the H + H2 saddle search: `r12` bond of
+/// the attacked diatom (atoms 1-2), `r23` separation R2..R3, molecular axis tilted
+/// `theta_axis_deg` from B (z), and a genuine out-of-plane bend `bend_deg` of the
+/// R2-R3 bond so P-RFO is not trapped in the collinear subspace.
+pub fn jacobi_seed_hhh(r12: f64, r23: f64, theta_axis_deg: f64, bend_deg: f64) -> [f64; 6] {
+    let th = theta_axis_deg.to_radians();
+    let ga = bend_deg.to_radians();
+    let u = [th.sin(), 0.0, th.cos()];
+    let s_dir = [u[0] * ga.cos(), ga.sin(), u[2] * ga.cos()];
+    let s = [s_dir[0] * r23, s_dir[1] * r23, s_dir[2] * r23];
+    let w = [0.5 * r12 * u[0] + s[0], s[1], 0.5 * r12 * u[2] + s[2]];
+    let w_len = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+    let th_w = (w[2] / w_len).acos();
+    let ph_w = w[1].atan2(w[0]);
+    [r12, th, 0.0, w_len, th_w, ph_w]
+}
+
+pub fn qep_unstable_growth_rate(
+    hessian: &DMatrix<f64>,
+    omega: &DMatrix<f64>,
+    masses: &[f64],
+) -> f64 {
+    let dim = masses.len();
+    let mut h_t = DMatrix::<f64>::zeros(dim, dim);
+    let mut o_t = DMatrix::<f64>::zeros(dim, dim);
+    for p in 0..dim {
+        for q in 0..dim {
+            let s = 1.0 / (masses[p] * masses[q]).sqrt();
+            h_t[(p, q)] = 0.5 * (hessian[(p, q)] + hessian[(q, p)]) * s;
+            o_t[(p, q)] = 0.5 * (omega[(p, q)] - omega[(q, p)]) * s;
+        }
+    }
+    let mut a_state = DMatrix::<f64>::zeros(2 * dim, 2 * dim);
+    for p in 0..dim {
+        a_state[(p, dim + p)] = 1.0;
+        for q in 0..dim {
+            a_state[(dim + p, q)] = -h_t[(p, q)];
+            a_state[(dim + p, dim + q)] = o_t[(p, q)];
+        }
+    }
+    let eigs = a_state.schur().complex_eigenvalues();
+    let mut lam = 0.0_f64;
+    for z in eigs.iter() {
+        if z.re > lam && z.im.abs() < 0.05 * z.re.abs().max(1e-12) {
+            lam = z.re;
+        }
+    }
+    lam
+}
+
+/// Configuration for Monte-Carlo dividing-plane flux trajectories under
+/// `M q'' = -grad V + Omega q'` (all in mass-weighted coordinates).
+#[derive(Debug, Clone)]
+pub struct FluxTrajectoryConfig {
+    pub n_trajectories: usize,
+    pub temperature_k: f64,
+    pub dt: f64,
+    pub max_time: f64,
+    /// Trajectory is committed to a well once |s| (reaction coord projection) exceeds this.
+    pub commit_dist: f64,
+    pub seed: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FluxTrajectoryResult {
+    pub n_trajectories: usize,
+    pub n_product: usize,
+    pub n_reactant: usize,
+    pub n_unfinished: usize,
+    /// Measured transmission coefficient through the dividing plane.
+    pub kappa_traj: f64,
+    /// Binomial standard error of kappa_traj.
+    pub kappa_stderr: f64,
+    /// QEP unstable growth rate lambda_ddagger (a.u.).
+    pub lambda_qep: f64,
+    /// Bare Hessian barrier frequency omega_b (a.u.).
+    pub omega_b: f64,
+    /// Predicted gyroscopic transmission factor lambda_ddagger / omega_b.
+    pub kappa_predicted: f64,
+}
+
+/// Deterministic xorshift64 RNG + Box-Muller Gaussian sampler (no external deps).
+struct XorShift64(u64);
+
+impl XorShift64 {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn uniform(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn gaussian(&mut self) -> f64 {
+        let u1 = self.uniform().max(1e-300);
+        let u2 = self.uniform();
+        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    }
+}
+
+pub fn flux_transmission_mc<F>(
+    h_mw: &DMatrix<f64>,
+    om_mw: &DMatrix<f64>,
+    force: F,
+    cfg: &FluxTrajectoryConfig,
+) -> Result<FluxTrajectoryResult, String>
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+{
+    let dim = h_mw.nrows();
+    let eig = h_mw.clone().symmetric_eigen();
+    let mut ord: Vec<usize> = (0..dim).collect();
+    ord.sort_by(|&a, &b| eig.eigenvalues[a].partial_cmp(&eig.eigenvalues[b]).unwrap());
+    let lam_min = eig.eigenvalues[ord[0]];
+    if lam_min >= -1e-12 {
+        return Err("no unstable mode in Hessian".to_string());
+    }
+    let omega_b = (-lam_min).sqrt();
+    let u_vec: Vec<f64> = eig.eigenvectors.column(ord[0]).iter().copied().collect();
+    let bound: Vec<(f64, Vec<f64>)> = ord[1..]
+        .iter()
+        .map(|&c| {
+            (
+                eig.eigenvalues[c].max(1e-12),
+                eig.eigenvectors.column(c).iter().copied().collect(),
+            )
+        })
+        .collect();
+    let masses1 = vec![1.0_f64; dim];
+    let lambda_qep = qep_unstable_growth_rate(h_mw, om_mw, &masses1);
+    let kappa_pred = if omega_b > 0.0 {
+        (lambda_qep / omega_b).min(1.0)
+    } else {
+        1.0
+    };
+
+    // Cayley rotation C = (I - dt Om / 2)^{-1} (I + dt Om / 2): exactly orthogonal
+    // for skew om_mw -> symplectic Boris-type map.
+    let half = om_mw * (cfg.dt * 0.5);
+    let id = DMatrix::<f64>::identity(dim, dim);
+    let cayley = (&id - &half)
+        .lu()
+        .solve(&(&id + &half))
+        .ok_or("Cayley solve failed")?;
+    let kt = KB_HARTREE_PER_K * cfg.temperature_k;
+    let mut rng = XorShift64(cfg.seed | 1);
+    let n_steps = (cfg.max_time / cfg.dt).ceil() as usize;
+    // Fate of one trajectory: +1 product side, -1 reactant side, 0 undecided.
+    let propagate = |y0: &[f64], v0: &[f64]| -> i8 {
+        let mut y = y0.to_vec();
+        let mut v = v0.to_vec();
+        for _st in 0..n_steps {
+            let f1 = force(&y);
+            for k in 0..dim {
+                v[k] += 0.5 * cfg.dt * f1[k];
+            }
+            let vv = &cayley * nalgebra::DVector::from_vec(v.clone());
+            for k in 0..dim {
+                v[k] = vv[k];
+                y[k] += cfg.dt * v[k];
+            }
+            let f2 = force(&y);
+            for k in 0..dim {
+                v[k] += 0.5 * cfg.dt * f2[k];
+            }
+            let s: f64 = (0..dim).map(|k| u_vec[k] * y[k]).sum();
+            if s > cfg.commit_dist {
+                return 1;
+            }
+            if s < -cfg.commit_dist {
+                return -1;
+            }
+        }
+        0
+    };
+    // Reactive-flux transmission coefficient. A magnetic force breaks time-reversal
+    // symmetry, so the forward-flux ensemble alone is not enough: with |v_s| drawn from
+    // the flux-weighted distribution for both signs,
+    //   kappa = P(product | v_s > 0) - P(product | v_s < 0).
+    // The second term removes trajectories that end as products but did not come from
+    // the reactant side.
+    let mut n_product = 0usize;
+    let mut n_reactant = 0usize;
+    let mut n_unfinished = 0usize;
+    let mut sum = 0.0_f64;
+    let mut sum_sq = 0.0_f64;
+    for _traj in 0..cfg.n_trajectories {
+        let mut y = vec![0.0_f64; dim];
+        let mut v = vec![0.0_f64; dim];
+        for (lam_i, ev) in &bound {
+            let sigma_y = (kt / lam_i).sqrt();
+            let gy = rng.gaussian() * sigma_y;
+            let gv = rng.gaussian() * kt.sqrt();
+            for k in 0..dim {
+                y[k] += gy * ev[k];
+                v[k] += gv * ev[k];
+            }
+        }
+        let v_s = (-2.0 * kt * (1.0 - rng.uniform()).ln()).sqrt();
+        let v_plus: Vec<f64> = (0..dim).map(|k| v[k] + v_s * u_vec[k]).collect();
+        let v_minus: Vec<f64> = (0..dim).map(|k| v[k] - v_s * u_vec[k]).collect();
+        let fate_plus = propagate(&y, &v_plus);
+        let fate_minus = propagate(&y, &v_minus);
+        match fate_plus {
+            1 => n_product += 1,
+            -1 => n_reactant += 1,
+            _ => n_unfinished += 1,
+        }
+        if fate_minus == 0 {
+            n_unfinished += 1;
+        }
+        let contrib = (fate_plus == 1) as i32 as f64 - (fate_minus == 1) as i32 as f64;
+        sum += contrib;
+        sum_sq += contrib * contrib;
+    }
+    let n = cfg.n_trajectories.max(1) as f64;
+    let kappa = sum / n;
+    let stderr = ((sum_sq / n - kappa * kappa).max(0.0) / n).sqrt();
+    Ok(FluxTrajectoryResult {
+        n_trajectories: cfg.n_trajectories,
+        n_product,
+        n_reactant,
+        n_unfinished,
+        kappa_traj: kappa,
+        kappa_stderr: stderr,
+        lambda_qep,
+        omega_b,
+        kappa_predicted: kappa_pred,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Exact 2D quadratic saddle V = -0.5 w_b^2 s^2 + 0.5 w_t^2 t^2 with uniform
+    /// skew Omega = [[0, -g], [g, 0]]: the Monte-Carlo dividing-plane transmission
+    /// coefficient must equal lambda_ddagger(Omega) / omega_b within ~4 sigma.
+    #[test]
+    fn test_traj_kappa_matches_qep_quadratic() {
+        let omega_b = 1.0;
+        let gamma = 1.0;
+        let mut h = DMatrix::<f64>::zeros(2, 2);
+        h[(0, 0)] = -omega_b * omega_b;
+        h[(1, 1)] = 1.0;
+        let mut om = DMatrix::<f64>::zeros(2, 2);
+        om[(0, 1)] = -gamma;
+        om[(1, 0)] = gamma;
+        let s2 = (-gamma * gamma + (gamma.powi(4) + 4.0).sqrt()) / 2.0;
+        let lam_exact = s2.sqrt();
+        let masses = vec![1.0, 1.0];
+        let lam_num = qep_unstable_growth_rate(&h, &om, &masses);
+        assert!((lam_num - lam_exact).abs() < 1e-8, "{lam_num} vs {lam_exact}");
+        let kappa_pred = lam_exact / omega_b;
+        let h2 = h.clone();
+        let cfg = FluxTrajectoryConfig {
+            n_trajectories: 8000,
+            temperature_k: 300.0,
+            dt: 0.02,
+            max_time: 60.0,
+            commit_dist: 6.0,
+            seed: 0x5EED_CAFE,
+        };
+        let res = flux_transmission_mc(&h, &om, move |y| {
+            (-&h2 * DVector::from_vec(y.to_vec())).as_slice().to_vec()
+        }, &cfg)
+        .unwrap();
+        let tol = 4.0 * res.kappa_stderr + 0.005;
+        assert!(
+            (res.kappa_traj - kappa_pred).abs() < tol,
+            "kappa_traj {} +- {} vs lambda/omega_b {}",
+            res.kappa_traj,
+            res.kappa_stderr,
+            kappa_pred
+        );
+    }
+
+    /// Anharmonic 2D Eckart barrier V(s,t) = D / cosh^2(s/a) + 0.5 w_t^2 t^2 with the
+    /// same uniform Omega: the trajectory kappa should remain within ~15% of
+    /// lambda_ddagger/omega_b (the anharmonic deviation is measured, not assumed zero).
+    #[test]
+    fn test_traj_eckart_anharmonic() {
+        let d_barr: f64 = 0.02; // ~52 kJ/mol
+        let omega_b: f64 = 0.02;
+        let a = (2.0 * d_barr / (omega_b * omega_b)).sqrt(); // curvature match
+        let wt2 = 0.04;
+        let gamma = 0.01;
+        let mut h = DMatrix::<f64>::zeros(2, 2);
+        h[(0, 0)] = -omega_b * omega_b;
+        h[(1, 1)] = wt2;
+        let mut om = DMatrix::<f64>::zeros(2, 2);
+        om[(0, 1)] = -gamma;
+        om[(1, 0)] = gamma;
+        let masses = vec![1.0, 1.0];
+        let lam = qep_unstable_growth_rate(&h, &om, &masses);
+        let kappa_pred = lam / omega_b;
+        // V = D / cosh^2(s/a);  -dV/ds = 2D sinh(s/a) / (a cosh^3(s/a))
+        let force = move |y: &[f64]| {
+            let x = y[0] / a;
+            let sh = x.sinh();
+            let ch = x.cosh();
+            vec![2.0 * d_barr * sh / (a * ch * ch * ch), -wt2 * y[1]]
+        };
+        let cfg = FluxTrajectoryConfig {
+            n_trajectories: 4000,
+            temperature_k: 300.0,
+            dt: 0.5,
+            max_time: 4000.0,
+            commit_dist: 4.0 * a,
+            seed: 0xABCD_1234,
+        };
+        let res = flux_transmission_mc(&h, &om, force, &cfg).unwrap();
+        assert!(
+            (res.kappa_traj - kappa_pred).abs() < 0.15,
+            "anharmonic kappa_traj={} vs harmonic-plane prediction {}",
+            res.kappa_traj,
+            kappa_pred
+        );
+    }
+}

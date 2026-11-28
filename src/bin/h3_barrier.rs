@@ -9,6 +9,7 @@
 //!   reactants <basis> <b>
 //!   saddle    <basis> <b> <theta_deg> <frozen|free|sym> [r_seed]
 //!   dynamics  <basis> <saddle.json>
+//!   spin      <basis> <saddle.json>
 //!   sp        <basis> <b> <n_alpha> <n_beta> <x1> ... <x3N>
 
 use serde_json::{json, Value};
@@ -16,6 +17,7 @@ use strongfield::basis::{AngularBasis, BasisSet, MagneticField, Nucleus};
 use strongfield::fci::{run_fci_with, FciOptions};
 use strongfield::fci_berry::fci_berry_curvature;
 use strongfield::integrals::compute_molecular_integrals;
+use strongfield::spin_crossing::{fci_spin_flip_coupling, so_spin_flip_mo_matrix};
 use strongfield::stationary::{fd_hessian, find_stationary, StationaryOptions, StationaryPoint};
 use strongfield::vibrations::solve_magnetic_qep;
 
@@ -180,11 +182,7 @@ fn saddle(basis: &str, b: f64, theta: f64, mode: &str, r_seed: f64) -> Result<Va
 }
 
 fn dynamics(basis: &str, path: &str) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let line = text.lines().rev().find(|l| l.starts_with("JSON ")).ok_or("no JSON line")?;
-    let rec: Value = serde_json::from_str(&line[5..]).map_err(|e| e.to_string())?;
-    let b = rec["b"].as_f64().ok_or("no b")?;
-    let x: Vec<f64> = rec["coords"].as_array().ok_or("no coords")?.iter().map(|v| v.as_f64().unwrap()).collect();
+    let (b, x) = read_point(path)?;
     let field = MagneticField::along_z(b);
     let nuc = nuclei_of(&x);
     let e = |y: &[f64]| energies(basis, &field, 1, 2, 1, y).map(|v| v[0]);
@@ -225,6 +223,39 @@ fn dynamics(basis: &str, path: &str) -> Result<Value, String> {
     Ok(out)
 }
 
+fn read_point(path: &str) -> Result<(f64, Vec<f64>), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let line = text.lines().rev().find(|l| l.starts_with("JSON ")).ok_or("no JSON line")?;
+    let rec: Value = serde_json::from_str(&line[5..]).map_err(|e| e.to_string())?;
+    let b = rec["b"].as_f64().ok_or("no b")?;
+    let x = rec["coords"].as_array().ok_or("no coords")?.iter().map(|v| v.as_f64().unwrap()).collect();
+    Ok((b, x))
+}
+
+/// Doublet (M_S = -1/2) and quartet (M_S = -3/2) energies and their one-electron
+/// Breit-Pauli spin-orbit coupling along a breathing path through the given point
+/// (all coordinates scaled about the centroid).
+fn spin(basis: &str, path: &str) -> Result<Value, String> {
+    let (b, x) = read_point(path)?;
+    let field = MagneticField::along_z(b);
+    let n = x.len() / 3;
+    let c: Vec<f64> = (0..3).map(|a| (0..n).map(|i| x[3 * i + a]).sum::<f64>() / n as f64).collect();
+    let mut rows = Vec::new();
+    for &s in &[0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+        let y: Vec<f64> = (0..x.len()).map(|k| c[k % 3] + s * (x[k] - c[k % 3])).collect();
+        let nuc = nuclei_of(&y);
+        let bs = BasisSet::build(&nuc, basis, &field, AngularBasis::Spherical)?;
+        let ints = compute_molecular_integrals(&bs, &nuc, &field, 1e-14);
+        let d = run_fci_with(&ints, 1, 2, &field, 1, LINDEP, None, &fci_opts())?;
+        let q = run_fci_with(&ints, 0, 3, &field, 1, LINDEP, Some(&d.mo_coeffs), &fci_opts())?;
+        let v = so_spin_flip_mo_matrix(&bs, &nuc, &field, &d.mo_coeffs);
+        let coupling = fci_spin_flip_coupling(&d, &q, &v).norm();
+        rows.push(json!({"scale": s, "e_doublet": d.energies_total[0], "e_quartet": q.energies_total[0],
+                         "v_so_ha": coupling, "converged": d.converged && q.converged}));
+    }
+    Ok(json!({"kind": "spin", "basis": basis, "b": b, "coords": x, "path": rows}))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let f = |i: usize| -> f64 { args[i].parse().expect("number") };
@@ -232,6 +263,7 @@ fn main() {
         Some("reactants") => reactants(&args[2], f(3)),
         Some("saddle") => saddle(&args[2], f(3), f(4), &args[5], args.get(6).map(|s| s.parse().unwrap()).unwrap_or(1.757)),
         Some("dynamics") => dynamics(&args[2], &args[3]),
+        Some("spin") => spin(&args[2], &args[3]),
         Some("sp") => {
             let x: Vec<f64> = args[6..].iter().map(|s| s.parse().expect("coordinate")).collect();
             let field = MagneticField::along_z(f(3));

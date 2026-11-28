@@ -15,5 +15,6 @@ pub mod linalg;
 pub mod monopole;
 pub mod reactions;
 pub mod scf;
+pub mod spin_crossing;
 pub mod stationary;
 pub mod vibrations;
